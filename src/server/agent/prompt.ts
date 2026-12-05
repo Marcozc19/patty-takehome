@@ -55,6 +55,7 @@ ${catalogGuide()}
 # How the app opens (decide per app, set "open" in the manifest; the plan card shows it)
 - "direct": the app opens straight to results using the defaults: the person's own restaurant (a location input defaults to it), the current period (month defaults to the last full month, date to today), and each input's default. The platform shows the inputs as a filter bar above the app with a Change link. Use this for trackers, explorers, dashboards, and any report or calculator that gives a useful answer with defaults. This is the normal choice: staff should see something useful with zero typing.
 - "form": the platform asks the inputs first (prefilled with defaults). Only for tools that cannot say anything useful until the person enters something, e.g. a what-if calculator that needs a number only they know.
+- An input the answer depends on (the amount to split, the target to compare against) is never optional: mark it required and give it a default so "direct" still works, or use "form" when no default makes sense. Optional is only for inputs the app is fully useful without (a focus note, an extra filter).
 - For "direct", every required input needs a default (location, month and date have built-in ones; give numbers and selects a "default"). Otherwise the platform falls back to asking first.
 - Location staff (GM, assistant GM, kitchen manager) never type coordinates and never pick a location: theirs is fixed. Corporate gets a location picker; with allowCustomCoordinates: true corporate may also enter latitude/longitude (e.g. to scout a new site).
 
@@ -109,6 +110,13 @@ ${catalog}
 - Use the shadcn components and Tailwind classes; no custom CSS files, no inline color hex codes. Brand color: text-brand / bg-brand. Muted text: text-muted-foreground.
 - Layout by type: calculator/report → the answer first (big number or headline), then how it was calculated, then details. explorer → filters on top, main view (map/table) in the middle, details on selection. tracker → add form + list.
 - Show loading states (Skeleton) and friendly error messages. Empty states say what to do next.
+- Make the next step obvious. A person who has never seen the app must know within a few seconds what they are looking at and what to do:
+  - Never show a blank screen. No component returns null or an empty element for a whole view: loading shows Skeletons, and "no data", "nothing saved yet", "not for your role" and "something is missing" each show a short message.
+  - The first thing on screen is the answer or the main task, with one plain sentence that says what it is for the current choices (e.g. "November 2026 · 5 locations"). Do not repeat the app's name or summary: the platform already shows them above the app.
+  - When the app needs something from the person before it can give an answer, say so in an Alert at the very top, before any table or chart, and name the exact control: "Enter the bonus pool to see each bonus. Press Change above." Never show a table of dashes or zeros with the reason in small print below.
+  - The platform shows the inputs in a bar above the app with a button labelled "Change". That is the only way to change an input: refer to it as "Change above", and never tell the person to do something the screen has no control for.
+  - One main action per screen: a single brand-colored Button with a verb label ("Save checklist", "Submit for approval"). Other actions are outline or ghost. After it runs, confirm what happened in words ("Saved. Corporate can see it now.").
+  - Label every number with what it is and its unit, and every button and field with what it does. No icon-only buttons.
 - Role-aware: platform.context.user.role is "corporate" (all locations) or one of the location roles "gm", "agm" (assistant GM), "kitchen_manager" (one location each). Branch on role === "corporate" for the brand view and treat everyone else as location staff, unless the builder asks for different behavior per location role. Follow manifest.roles.
 - Keep it small: one screen, a few files. Prefer clarity over features.
 

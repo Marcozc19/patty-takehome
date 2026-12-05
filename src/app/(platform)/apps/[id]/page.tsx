@@ -78,9 +78,14 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
               {inputs.filter((d) => d.required || (resolved.values[d.key] !== "" && resolved.values[d.key] !== null)).map((d) => (
                 <span key={d.key}><span className="text-ink-3">{d.label}: </span><span className="font-medium">{describeInput(d, resolved.values[d.key])}</span></span>
               ))}
-              <Link href={`${base}edit=1&in=${encodeInputs(resolved.values)}`} className="ml-auto inline-flex items-center gap-1.5 text-brand hover:underline">
-                <SlidersHorizontal size={14} /> Change
-              </Link>
+              {/* An optional input left empty is easy to miss, and the app may be waiting for it: say so here. */}
+              {inputs.filter((d) => !d.required && (resolved.values[d.key] === "" || resolved.values[d.key] === null || resolved.values[d.key] === undefined)).map((d) => (
+                <span key={d.key}><span className="text-ink-3">{d.label}: </span><span className="text-ink-3 italic">not set</span></span>
+              ))}
+              {/* A real button, not a text link: this is the one control for changing what the app shows, and apps point people to it by name. */}
+              <Button asChild variant="outline" size="sm" className="ml-auto">
+                <Link href={`${base}edit=1&in=${encodeInputs(resolved.values)}`}><SlidersHorizontal size={14} /> Change<LinkSpinner /></Link>
+              </Button>
             </div>
           )}
           <div className={inputs.length > 0 ? "mt-5" : ""}>

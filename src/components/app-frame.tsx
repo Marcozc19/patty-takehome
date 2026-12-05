@@ -19,6 +19,17 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
   const [listening, setListening] = useState(false);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
+  // The app's shared runtime is a large download. On a slow connection the frame stays empty for a while, which looks
+  // broken: show that it is loading until the app says anything, and offer a retry when it takes long.
+  const [started, setStarted] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const frameKey = `${versionId}:${token}:${inputs ?? ""}:${attempt}`;
+  useEffect(() => {
+    setStarted(false); setSlow(false);
+    const t = setTimeout(() => setSlow(true), 12_000);
+    return () => clearTimeout(t);
+  }, [frameKey]);
 
   useEffect(() => {
     setError(null);
@@ -26,6 +37,9 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
       const win = ref.current?.contentWindow;
       if (!win || e.source !== win) return;
       const m = e.data;
+      // Only "ready" (the app has mounted) or an error ends the loading state. The frame reports its size as soon as
+      // the runtime starts, before the app has drawn anything: counting that left an empty frame with no explanation.
+      if (m?.__event === "ready" || m?.__event === "error") setStarted(true);
       if (m?.__event === "resize") setHeight(Math.max(minHeight, Math.min(Number(m.height) + 8, 6000)));
       else if (m?.__event === "error") { setError(String(m.message)); onEventRef.current?.({ type: "error", message: String(m.message) }); }
       else if (m?.__event === "ready") onEventRef.current?.({ type: "ready" });
@@ -59,9 +73,23 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
         </div>
       )}
       {!listening && <div style={{ height: minHeight }} aria-hidden />}
+      {listening && !started && (
+        <div className="absolute inset-x-0 top-0 z-10 grid place-items-center rounded-lg bg-card/80 text-center" style={{ height: minHeight }} role="status">
+          <div className="max-w-sm px-6">
+            <div className="mx-auto mb-3 size-5 animate-spin rounded-full border-2 border-border border-t-brand" aria-hidden />
+            <p className="text-[13.5px] text-ink-2">{slow ? "Still loading. On a slow connection the first load can take a minute." : "Loading the app…"}</p>
+            {slow && (
+              <button type="button" onClick={() => setAttempt((n) => n + 1)}
+                className="mt-3 rounded-md border border-border bg-card px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-muted">
+                Try again
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {listening && <iframe
         ref={ref}
-        key={`${versionId}:${token}:${inputs ?? ""}`}
+        key={frameKey}
         src={`/runtime/v/${versionId}?t=${encodeURIComponent(token)}${inputs ? `&i=${encodeURIComponent(inputs)}` : ""}`}
         sandbox="allow-scripts allow-forms"
         title="Mini app"

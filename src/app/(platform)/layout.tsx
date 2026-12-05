@@ -20,6 +20,8 @@ export default async function PlatformLayout({ children }: { children: React.Rea
     <div className="min-h-screen md:grid md:grid-cols-[248px_1fr]" style={{ "--brand": ctx.tenant.accentColor } as CSSProperties}>
       {/* Portaled UI (dialogs, menus) renders outside this div, so set the tenant color on :root too. */}
       <style>{`:root{--brand:${ctx.tenant.accentColor}}`}</style>
+      {/* The app runtime is one large file. Fetch it in the background on any page, so it is already in the browser's cache when someone opens an app. */}
+      <link rel="prefetch" href="/runtime/host.js" as="script" />
       <aside className="flex flex-col border-b border-border px-3 py-5 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
         <div className="flex items-center gap-2.5 px-2 pb-6">
           <span className="grid size-8 place-items-center rounded-md text-[15px] font-bold text-white" style={{ background: ctx.tenant.accentColor }} aria-hidden>

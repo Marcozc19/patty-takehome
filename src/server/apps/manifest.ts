@@ -1,0 +1,65 @@
+/**
+ * App manifest = the plan card in structured form. Written by the agent (propose_plan),
+ * approved by the builder, and enforced by the gateway on every call.
+ */
+import { z } from "zod";
+
+export const RESOURCES = ["locations", "reviews", "sales_daily", "menu", "pnl", "purchases", "labor_daily"] as const;
+export const PROVIDERS = ["google_places"] as const;
+
+const settingSchema = z.object({
+  key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),
+  label: z.string(),
+  type: z.enum(["number", "text", "boolean", "select"]),
+  default: z.union([z.string(), z.number(), z.boolean()]),
+  description: z.string().optional(),
+  unit: z.string().optional(), // e.g. "$", "%", "miles"
+  options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  perLocation: z.boolean().default(false), // can corporate override this per location?
+});
+
+const collectionSchema = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]*$/),
+  description: z.string(),
+  /** JSON Schema (draft-07 subset) validated on every insert/update. */
+  schema: z.record(z.string(), z.unknown()),
+});
+
+export const manifestSchema = z.object({
+  name: z.string().min(2).max(60),
+  icon: z.string().default("Boxes"), // lucide icon name
+  type: z.enum(["report", "calculator", "tracker", "explorer"]),
+  summary: z.string().max(200), // one line, user-facing
+  about: z.object({
+    uses: z.array(z.string()).max(5), // "Your location's Google, Yelp and survey reviews"
+    youChoose: z.array(z.string()).max(5), // "A month (defaults to last full month)"
+    youGet: z.array(z.string()).max(5),
+  }),
+  roles: z.object({ corporate: z.string(), gm: z.string() }), // what each role sees/does
+  data: z.array(z.enum(RESOURCES)).default([]),
+  collections: z.array(collectionSchema).default([]),
+  settings: z.array(settingSchema).default([]),
+  connections: z.array(z.enum(PROVIDERS)).default([]),
+  ai: z.boolean().default(false),
+});
+
+export type Manifest = z.infer<typeof manifestSchema>;
+export type SettingDef = z.infer<typeof settingSchema>;
+
+export function parseManifest(raw: unknown): Manifest {
+  return manifestSchema.parse(raw);
+}
+
+/** Plain-language permissions, used on the plan card, publish dialog and About panel. */
+export const RESOURCE_LABEL: Record<(typeof RESOURCES)[number], string> = {
+  locations: "Locations",
+  reviews: "Reviews & ratings",
+  sales_daily: "Daily sales",
+  menu: "Menu & prices",
+  pnl: "Location P&L",
+  purchases: "Purchase orders",
+  labor_daily: "Labor hours & cost",
+};
+export const PROVIDER_LABEL: Record<(typeof PROVIDERS)[number], string> = { google_places: "Google Maps (Places)" };

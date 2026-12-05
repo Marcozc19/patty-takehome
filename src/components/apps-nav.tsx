@@ -1,0 +1,34 @@
+import Link from "next/link";
+import { Plus, LayoutGrid, MessageSquarePlus } from "lucide-react";
+import type { SidebarApp } from "@/server/data/apps";
+import { NavLink } from "./nav";
+import { AppIcon } from "./app-icon";
+
+/**
+ * Sidebar "Apps" section.
+ *  Corporate: their published apps + "All apps" (library) + "Build an app".
+ *  GM: the apps published to them + "Request a tool".
+ * Apps sit next to native pages on purpose: to a GM they're just part of the platform.
+ */
+export function AppsNav({ apps, role }: { apps: SidebarApp[]; role: "corporate" | "gm" }) {
+  return (
+    <div className="mt-6">
+      <div className="px-3 pb-1.5 text-xs font-medium text-ink-3">Apps</div>
+      <div className="flex flex-col gap-0.5">
+        {apps.map((a) => (
+          <NavLink key={a.id} href={`/apps/${a.id}`} icon={<AppIcon name={a.icon} />}>{a.name}</NavLink>
+        ))}
+        {role === "corporate" ? (
+          <>
+            <NavLink href="/apps" exact icon={<LayoutGrid size={16} strokeWidth={1.75} />}>All apps</NavLink>
+            <Link href="/apps/new" className="mt-1 flex items-center gap-2.5 rounded-md border border-dashed border-border px-3 py-2 text-[13.5px] text-ink-2 hover:border-brand hover:text-foreground">
+              <Plus size={16} strokeWidth={1.75} className="text-brand" /> Build an app
+            </Link>
+          </>
+        ) : (
+          <NavLink href="/apps/request" icon={<MessageSquarePlus size={16} strokeWidth={1.75} />}>Request a tool</NavLink>
+        )}
+      </div>
+    </div>
+  );
+}

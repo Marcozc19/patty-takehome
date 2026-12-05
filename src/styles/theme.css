@@ -1,0 +1,90 @@
+/* Shared design tokens: used by the platform AND by every mini app runtime. */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * shadcn/ui theme. Neutrals are a cool "stainless steel" set; --brand is the
+ * tenant's color (set per request in the platform layout) and is the only
+ * saturated color in the UI. Mini apps will inherit these same tokens.
+ */
+:root {
+  --radius: 0.5rem;
+  --background: #eef1ef;
+  --foreground: #16201c;
+  --card: #ffffff;
+  --card-foreground: #16201c;
+  --popover: #ffffff;
+  --popover-foreground: #16201c;
+  --primary: #16201c;
+  --primary-foreground: #ffffff;
+  --secondary: #e6eae8;
+  --secondary-foreground: #16201c;
+  --muted: #e6eae8;
+  --muted-foreground: #6b7772;
+  --accent: #eef1ef;
+  --accent-foreground: #16201c;
+  --destructive: #b42318;
+  --border: #d5dcd8;
+  --input: #d5dcd8;
+  --ring: #7b8782;
+
+  /* chart series: cost layers in greens/greys, brand for net */
+  --chart-1: #6f8f82;
+  --chart-2: #3f5c52;
+  --chart-3: #a3b3ac;
+  --chart-4: #c9d3ce;
+  --chart-5: #7b8782; /* note: use var(--brand) directly for tenant-colored series */
+
+  /* platform extensions */
+  --brand: #16201c;
+  --ink-2: #4a5752;
+  --ink-3: #7b8782;
+  --rule-soft: #e6eae8;
+  --positive: #17734a;
+  --warning: #a15c07;
+}
+
+@theme inline {
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-brand: var(--brand);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule-soft: var(--rule-soft);
+  --color-positive: var(--positive);
+  --color-warning: var(--warning);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}

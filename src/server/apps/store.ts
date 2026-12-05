@@ -1,0 +1,113 @@
+import "server-only";
+import Ajv, { type ValidateFunction } from "ajv";
+import { client as sql } from "@/db";
+import type { Ctx } from "../context";
+import type { Manifest } from "./manifest";
+import { GatewayError } from "./resources";
+
+/**
+ * App-owned data in the shared `app_records` table.
+ * Isolation: (tenant_id, app_id, collection) always come from the verified token, never the app.
+ * Visibility mirrors the platform: GM → own location + brand-level records; corporate → all.
+ */
+const ajv = new Ajv({ allErrors: true, strict: false });
+const validators = new Map<string, ValidateFunction>();
+
+function validator(versionKey: string, manifest: Manifest, collection: string) {
+  const key = `${versionKey}:${collection}`;
+  let v = validators.get(key);
+  if (!v) {
+    const def = manifest.collections.find((c) => c.name === collection);
+    if (!def) throw new GatewayError(`Collection "${collection}" is not declared in this app's plan.`);
+    v = ajv.compile(def.schema);
+    validators.set(key, v);
+  }
+  return v;
+}
+
+function check(v: ValidateFunction, data: unknown) {
+  if (!v(data)) throw new GatewayError(`Invalid record: ${ajv.errorsText(v.errors, { dataVar: "record" })}`);
+}
+
+const MAX_RECORDS_PER_COLLECTION = 10_000;
+const MAX_RECORD_BYTES = 20_000;
+
+type Scope = { ctx: Ctx; appId: number; versionKey: string; manifest: Manifest };
+
+const shape = (r: Record<string, unknown>) => ({
+  ...(r.data as object), id: r.id, locationId: r.location_id, createdById: r.created_by, createdByName: r.created_by_name,
+  createdAt: new Date(r.created_at as string).toISOString(), updatedAt: new Date(r.updated_at as string).toISOString(),
+});
+
+async function visibleRecord({ ctx, appId }: Scope, collection: string, id: number) {
+  const [r] = await sql`
+    select * from app_records where id = ${id} and tenant_id = ${ctx.tenantId} and app_id = ${appId} and collection = ${collection}
+      and (location_id is null or location_id in ${sql(ctx.locationIds)})`;
+  if (!r) throw new GatewayError("Record not found.");
+  if (r.location_id === null && ctx.role !== "corporate") throw new GatewayError("Only corporate can change brand-level records.");
+  return r;
+}
+
+export const store = {
+  async list(s: Scope, p: { collection: string; where?: Record<string, unknown>; locationId?: number; limit?: number }) {
+    validator(s.versionKey, s.manifest, p.collection);
+    const ids = p.locationId !== undefined ? s.ctx.locationIds.filter((id) => id === Number(p.locationId)) : s.ctx.locationIds;
+    const rows = await sql`
+      select r.*, u.name as created_by_name from app_records r join users u on u.id = r.created_by
+      where r.tenant_id = ${s.ctx.tenantId} and r.app_id = ${s.appId} and r.collection = ${p.collection}
+        and (${p.locationId !== undefined ? sql`false` : sql`r.location_id is null`} or r.location_id in ${sql(ids.length ? ids : [-1])})
+        ${p.where && Object.keys(p.where).length ? sql`and r.data @> ${JSON.stringify(p.where)}::jsonb` : sql``}
+      order by r.created_at desc limit ${Math.min(Number(p.limit ?? 500), 1000)}`;
+    return rows.map(shape);
+  },
+
+  async insert(s: Scope, p: { collection: string; data: unknown; locationId?: number | null }) {
+    const v = validator(s.versionKey, s.manifest, p.collection);
+    check(v, p.data);
+    if (JSON.stringify(p.data).length > MAX_RECORD_BYTES) throw new GatewayError("Record too large (max 20 KB).");
+    let locationId: number | null;
+    if (s.ctx.role === "gm") locationId = s.ctx.locationIds[0];
+    else if (p.locationId === null || p.locationId === undefined) locationId = null;
+    else if (s.ctx.locationIds.includes(Number(p.locationId))) locationId = Number(p.locationId);
+    else throw new GatewayError(`Location ${p.locationId} is not available to this user.`);
+    const [{ n }] = await sql`select count(*)::int as n from app_records where tenant_id = ${s.ctx.tenantId} and app_id = ${s.appId} and collection = ${p.collection}`;
+    if (n >= MAX_RECORDS_PER_COLLECTION) throw new GatewayError("This collection is full (10,000 records).");
+    const [r] = await sql`
+      insert into app_records (tenant_id, app_id, collection, location_id, data, created_by)
+      values (${s.ctx.tenantId}, ${s.appId}, ${p.collection}, ${locationId}, ${JSON.stringify(p.data)}::jsonb, ${s.ctx.user.id})
+      returning *, ${s.ctx.user.name}::text as created_by_name`;
+    return shape(r);
+  },
+
+  async update(s: Scope, p: { collection: string; id: number; patch: Record<string, unknown> }) {
+    const v = validator(s.versionKey, s.manifest, p.collection);
+    const r = await visibleRecord(s, p.collection, Number(p.id));
+    const next = { ...(r.data as object), ...p.patch };
+    check(v, next);
+    const [u] = await sql`
+      update app_records set data = ${JSON.stringify(next)}::jsonb, updated_at = now() where id = ${r.id}
+      returning *, (select name from users where id = app_records.created_by) as created_by_name`;
+    return shape(u);
+  },
+
+  async remove(s: Scope, p: { collection: string; id: number }) {
+    validator(s.versionKey, s.manifest, p.collection);
+    const r = await visibleRecord(s, p.collection, Number(p.id));
+    await sql`delete from app_records where id = ${r.id}`;
+    return null;
+  },
+};
+
+/** Settings: manifest defaults ← brand values ← per-location overrides (only for perLocation settings). */
+export async function resolveSettings(ctx: Ctx, appId: number, manifest: Manifest) {
+  const defaults = Object.fromEntries(manifest.settings.map((s) => [s.key, s.default]));
+  const rows = await sql`select location_id, values from app_settings where tenant_id = ${ctx.tenantId} and app_id = ${appId}`;
+  const known = new Set(manifest.settings.map((s) => s.key));
+  const perLoc = new Set(manifest.settings.filter((s) => s.perLocation).map((s) => s.key));
+  const pick = (o: Record<string, unknown>, keys: Set<string>) => Object.fromEntries(Object.entries(o).filter(([k]) => keys.has(k)));
+  const brandRow = rows.find((r) => r.location_id === null);
+  const brand = { ...defaults, ...(brandRow ? pick(brandRow.values, known) : {}) };
+  const byLocation: Record<string, Record<string, unknown>> = {};
+  for (const r of rows) if (r.location_id !== null && ctx.locationIds.includes(r.location_id)) byLocation[r.location_id] = pick(r.values, perLoc);
+  return { brand, byLocation };
+}

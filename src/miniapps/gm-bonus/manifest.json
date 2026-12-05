@@ -1,0 +1,98 @@
+{
+  "name": "GM Bonus Calculator",
+  "icon": "Award",
+  "type": "calculator",
+  "summary": "Monthly GM bonus based on 5-star guest reviews.",
+  "about": {
+    "uses": [
+      "Google, Yelp and in-store survey reviews",
+      "Bonus rules set by corporate"
+    ],
+    "youChoose": [
+      "A month (defaults to the last full month)"
+    ],
+    "youGet": [
+      "The bonus for that month and exactly how it was calculated",
+      "The 5-star reviews that counted",
+      "Submit (GMs) or approve (corporate) the payout"
+    ]
+  },
+  "roles": {
+    "corporate": "Sees every location's bonus for the month and approves submitted payouts.",
+    "gm": "Sees their own location's bonus, the reviews that counted, and submits it for approval."
+  },
+  "data": [
+    "reviews"
+  ],
+  "collections": [
+    {
+      "name": "payouts",
+      "description": "Monthly bonus submissions and their approval status.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "month",
+          "amount",
+          "fiveStarCount",
+          "status"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}$"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "fiveStarCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved"
+            ]
+          },
+          "approvedBy": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "settings": [
+    {
+      "key": "perFiveStar",
+      "label": "Bonus per 5-star review",
+      "type": "number",
+      "default": 25,
+      "unit": "$",
+      "min": 0,
+      "max": 500,
+      "perLocation": true
+    },
+    {
+      "key": "monthlyCap",
+      "label": "Monthly cap",
+      "type": "number",
+      "default": 1000,
+      "unit": "$",
+      "min": 0,
+      "max": 20000,
+      "perLocation": true
+    },
+    {
+      "key": "countSurveys",
+      "label": "Count in-store survey reviews",
+      "type": "boolean",
+      "default": true,
+      "description": "If off, only public Google and Yelp reviews count."
+    }
+  ],
+  "connections": [],
+  "ai": false
+}

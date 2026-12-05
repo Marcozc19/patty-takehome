@@ -1,0 +1,32 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@import "../styles/theme.css";
+
+.num {
+  font-variant-numeric: lining-nums;
+}
+
+/* the P&L ticket: perforated top/bottom edge like a kitchen order ticket */
+.ticket {
+  position: relative;
+  background: var(--card);
+  --hole: 6px;
+  -webkit-mask:
+    radial-gradient(circle var(--hole) at top, #0000 98%, #000) top / 18px 51% repeat-x,
+    radial-gradient(circle var(--hole) at bottom, #0000 98%, #000) bottom / 18px 51% repeat-x;
+  mask:
+    radial-gradient(circle var(--hole) at top, #0000 98%, #000) top / 18px 51% repeat-x,
+    radial-gradient(circle var(--hole) at bottom, #0000 98%, #000) bottom / 18px 51% repeat-x;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar-grow {
+    animation: grow 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    transform-origin: left;
+  }
+  @keyframes grow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+}

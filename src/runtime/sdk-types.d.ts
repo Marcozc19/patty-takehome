@@ -1,0 +1,84 @@
+/**
+ * @platform/sdk — the ONLY way a mini app talks to the outside world.
+ * Mini apps run in a sandboxed iframe with no network access; every call below is
+ * relayed to the platform gateway, which applies the current user's permissions
+ * (a GM only ever sees their own location) and the scopes approved in the app's plan.
+ *
+ * Money is in dollars (numbers), dates are "YYYY-MM-DD" strings, timestamps are ISO strings.
+ */
+declare module "@platform/sdk" {
+  // ── Context (available synchronously) ──────────────────────────────────
+  export type Role = "corporate" | "gm";
+  export interface Location { id: number; name: string; address: string; city: string; lat: number; lng: number }
+  export interface User { id: number; name: string; title: string; role: Role; locationId: number | null }
+  export interface PlatformContext {
+    user: User;
+    /** Locations this user can see. GM → exactly one. Corporate → all of the brand's locations. */
+    locations: Location[];
+    tenant: { name: string; cuisine: string };
+    /** Latest date with sales data (data is loaded nightly). Use as "today" for date math. */
+    dataThrough: string;
+    app: { id: number; name: string; version: number };
+  }
+
+  // ── Read-only platform data ────────────────────────────────────────────
+  export interface Review { id: number; locationId: number; locationName: string; source: "google" | "yelp" | "internal"; rating: 1 | 2 | 3 | 4 | 5; author: string; body: string; createdAt: string; date: string; replied: boolean }
+  export interface DailySales { date: string; locationId: number; locationName: string; netSales: number; orders: number; guests: number; avgTicket: number; byChannel: Record<"dine_in" | "takeout" | "doordash" | "ubereats", number>; byDaypart: Record<string, number> }
+  export interface MenuItem { id: number; name: string; category: string; description: string; price: number; /** corporate only */ plateCost?: number; /** corporate only */ foodCostPct?: number }
+  export interface LocationPnl { locationId: number; locationName: string; revenue: number; foodCost: number; labor: number; deliveryFees: number; operating: number; net: number; netMarginPct: number; foodCostPct: number; laborPct: number; orders: number; avgTicket: number }
+  export interface PurchaseOrder { id: number; locationId: number; locationName: string; supplier: string; category: string; status: "draft" | "ordered" | "received"; orderedAt: string; expectedDate: string; total: number }
+  export interface DailyLabor { date: string; locationId: number; locationName: string; hours: number; cost: number; shifts: number }
+
+  export interface Resources {
+    locations: { params: Record<string, never>; row: Location };
+    /** from/to are inclusive dates. Default: last 30 days. limit ≤ 1000 (default 500). */
+    reviews: { params: { from?: string; to?: string; locationId?: number; minRating?: number; maxRating?: number; limit?: number }; row: Review };
+    sales_daily: { params: { from?: string; to?: string; locationId?: number }; row: DailySales };
+    menu: { params: { category?: string }; row: MenuItem };
+    /** P&L per location for a date range (default: last 4 full weeks). */
+    pnl: { params: { from?: string; to?: string }; row: LocationPnl };
+    purchases: { params: { from?: string; to?: string; status?: "draft" | "ordered" | "received"; locationId?: number }; row: PurchaseOrder };
+    labor_daily: { params: { from?: string; to?: string; locationId?: number }; row: DailyLabor };
+  }
+  export type ResourceName = keyof Resources;
+
+  // ── App-owned storage (collections declared in the app's plan) ─────────
+  /** Every record carries these fields in addition to your own data. */
+  export interface RecordMeta { id: number; locationId: number | null; createdById: number; createdByName: string; createdAt: string; updatedAt: string }
+  export type StoredRecord<T> = T & RecordMeta;
+  export interface Collection<T extends object = Record<string, unknown>> {
+    /** Records visible to the current user (GM: own location + brand-level; corporate: all). `where` = exact match on your fields. */
+    list(opts?: { where?: Partial<T>; locationId?: number; limit?: number }): Promise<StoredRecord<T>[]>;
+    /** GM records are saved to their own location. Corporate may pass a locationId, or null for a brand-level record. */
+    insert(data: T, opts?: { locationId?: number | null }): Promise<StoredRecord<T>>;
+    update(id: number, patch: Partial<T>): Promise<StoredRecord<T>>;
+    remove(id: number): Promise<void>;
+  }
+
+  // ── Settings (declared in the plan; edited by corporate in a form) ─────
+  export type SettingValue = string | number | boolean;
+
+  // ── External services & AI ─────────────────────────────────────────────
+  export interface FetchRequest { path: string; method?: "GET" | "POST"; query?: Record<string, string | number>; body?: unknown; /** for Google APIs: X-Goog-FieldMask */ fieldMask?: string }
+  export interface FetchResponse<T = unknown> { status: number; data: T }
+
+  export interface Platform {
+    context: PlatformContext;
+    data: { query<R extends ResourceName>(resource: R, params?: Resources[R]["params"]): Promise<Resources[R]["row"][]> };
+    store<T extends object = Record<string, unknown>>(collection: string): Collection<T>;
+    /** Resolved settings for the user's own location (GM) or brand defaults (corporate). */
+    settings: Record<string, SettingValue>;
+    /** Resolved settings for a specific location (includes per-location overrides). */
+    settingsFor(locationId: number): Record<string, SettingValue>;
+    /** Call an external service through the platform proxy. The API key is added server-side. */
+    fetch<T = unknown>(connection: string, req: FetchRequest): Promise<FetchResponse<T>>;
+    ai: { complete(req: { prompt: string; system?: string; maxTokens?: number }): Promise<{ text: string }> };
+  }
+  export const platform: Platform;
+
+  // ── React hooks (preferred inside components) ──────────────────────────
+  export function useData<R extends ResourceName>(resource: R, params?: Resources[R]["params"]):
+    { data: Resources[R]["row"][] | undefined; loading: boolean; error: string | null; reload: () => void };
+  export function useCollection<T extends object = Record<string, unknown>>(collection: string, opts?: { where?: Partial<T>; locationId?: number }):
+    { records: StoredRecord<T>[]; loading: boolean; error: string | null; reload: () => void; collection: Collection<T> };
+}

@@ -1,0 +1,364 @@
+import {
+  pgTable, serial, integer, text, timestamp, date, doublePrecision, boolean, jsonb, pgEnum, index, numeric,
+} from "drizzle-orm/pg-core";
+
+export const roleEnum = pgEnum("role", ["corporate", "gm"]);
+export const poStatusEnum = pgEnum("po_status", ["draft", "ordered", "received"]);
+export const reviewSourceEnum = pgEnum("review_source", ["google", "yelp", "internal"]);
+export const channelEnum = pgEnum("channel", ["dine_in", "takeout", "doordash", "ubereats"]);
+export const daypartEnum = pgEnum("daypart", ["breakfast", "lunch", "afternoon", "dinner", "late"]);
+export const orderStatusEnum = pgEnum("order_status", ["closed", "voided", "refunded"]);
+export const paymentEnum = pgEnum("payment_method", ["card", "cash", "third_party"]);
+
+// ── Tenancy ───────────────────────────────────────────────────────────────
+export const tenants = pgTable("tenants", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  cuisine: text("cuisine").notNull(),
+  accentColor: text("accent_color").notNull(),
+});
+
+export const locations = pgTable("locations", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  address: text("address").notNull(),
+  city: text("city").notNull(),
+  lat: doublePrecision("lat").notNull(),
+  lng: doublePrecision("lng").notNull(),
+  googlePlaceId: text("google_place_id"), // filled later via Places API match
+  openedAt: date("opened_at").notNull(),
+}, (t) => [index("locations_tenant_idx").on(t.tenantId)]);
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  title: text("title").notNull(),
+  role: roleEnum("role").notNull(),
+  locationId: integer("location_id").references(() => locations.id), // null for corporate
+});
+
+// ── Menu & recipes (brand-level) ──────────────────────────────────────────
+export const menuItems = pgTable("menu_items", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  category: text("category").notNull(),
+  description: text("description").notNull(),
+  priceCents: integer("price_cents").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+}, (t) => [index("menu_items_tenant_idx").on(t.tenantId)]);
+
+export const ingredients = pgTable("ingredients", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  unit: text("unit").notNull(),
+  costPerUnitCents: numeric("cost_per_unit_cents", { precision: 10, scale: 2, mode: "number" }).notNull(),
+  supplierCategory: text("supplier_category").notNull(),
+});
+
+export const recipes = pgTable("recipes", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  menuItemId: integer("menu_item_id").notNull().references(() => menuItems.id).unique(),
+  yieldPortions: integer("yield_portions").notNull().default(1),
+  prepNotes: text("prep_notes").notNull(),
+});
+
+export const recipeIngredients = pgTable("recipe_ingredients", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  recipeId: integer("recipe_id").notNull().references(() => recipes.id),
+  ingredientId: integer("ingredient_id").notNull().references(() => ingredients.id),
+  quantity: doublePrecision("quantity").notNull(),
+});
+
+// ── Purchasing ────────────────────────────────────────────────────────────
+export const suppliers = pgTable("suppliers", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  category: text("category").notNull(),
+});
+
+export const purchaseOrders = pgTable("purchase_orders", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  supplierId: integer("supplier_id").notNull().references(() => suppliers.id),
+  orderedAt: timestamp("ordered_at", { withTimezone: true }).notNull(),
+  expectedAt: timestamp("expected_at", { withTimezone: true }).notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }),
+  status: poStatusEnum("status").notNull(),
+  totalCents: integer("total_cents").notNull(),
+}, (t) => [index("po_scope_idx").on(t.tenantId, t.locationId, t.orderedAt)]);
+
+export const purchaseOrderLines = pgTable("purchase_order_lines", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  purchaseOrderId: integer("purchase_order_id").notNull().references(() => purchaseOrders.id),
+  ingredientId: integer("ingredient_id").notNull().references(() => ingredients.id),
+  quantity: doublePrecision("quantity").notNull(),
+  unitCostCents: numeric("unit_cost_cents", { precision: 10, scale: 2, mode: "number" }).notNull(),
+}, (t) => [index("pol_po_idx").on(t.purchaseOrderId)]);
+
+// ── Reviews ───────────────────────────────────────────────────────────────
+export const reviews = pgTable("reviews", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  source: reviewSourceEnum("source").notNull(),
+  rating: integer("rating").notNull(),
+  author: text("author").notNull(),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  reply: text("reply"),
+  repliedAt: timestamp("replied_at", { withTimezone: true }),
+  repliedBy: integer("replied_by").references(() => users.id),
+}, (t) => [index("reviews_scope_idx").on(t.tenantId, t.locationId, t.createdAt)]);
+
+// ── Point of sale ─────────────────────────────────────────────────────────
+export const orders = pgTable("orders", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  openedAt: timestamp("opened_at", { withTimezone: true }).notNull(),
+  closedAt: timestamp("closed_at", { withTimezone: true }).notNull(),
+  channel: channelEnum("channel").notNull(),
+  daypart: daypartEnum("daypart").notNull(),
+  guestCount: integer("guest_count").notNull(),
+  subtotalCents: integer("subtotal_cents").notNull(),
+  discountCents: integer("discount_cents").notNull().default(0),
+  taxCents: integer("tax_cents").notNull(),
+  tipCents: integer("tip_cents").notNull().default(0),
+  totalCents: integer("total_cents").notNull(),
+  paymentMethod: paymentEnum("payment_method").notNull(),
+  status: orderStatusEnum("status").notNull(),
+}, (t) => [index("orders_scope_idx").on(t.tenantId, t.locationId, t.openedAt)]);
+
+export const orderItems = pgTable("order_items", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  orderId: integer("order_id").notNull().references(() => orders.id),
+  menuItemId: integer("menu_item_id").notNull().references(() => menuItems.id),
+  quantity: integer("quantity").notNull(),
+  unitPriceCents: integer("unit_price_cents").notNull(),
+  isComp: boolean("is_comp").notNull().default(false),
+  isVoid: boolean("is_void").notNull().default(false),
+}, (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_scope_idx").on(t.tenantId, t.locationId)]);
+
+/** Daily rollup per location, rebuilt by the seed (in prod: nightly job / incremental). */
+export const dailyLocationSales = pgTable("daily_location_sales", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  date: date("date").notNull(),
+  netSalesCents: integer("net_sales_cents").notNull(),
+  orders: integer("orders").notNull(),
+  guests: integer("guests").notNull(),
+  byChannel: jsonb("by_channel").$type<Record<string, number>>().notNull(),
+  byDaypart: jsonb("by_daypart").$type<Record<string, number>>().notNull(),
+  theoreticalFoodCostCents: integer("theoretical_food_cost_cents").notNull(),
+}, (t) => [index("dls_scope_idx").on(t.tenantId, t.locationId, t.date)]);
+
+// ── Labor ─────────────────────────────────────────────────────────────────
+export const employees = pgTable("employees", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  name: text("name").notNull(),
+  role: text("role").notNull(),
+  hourlyRateCents: integer("hourly_rate_cents").notNull(),
+});
+
+export const shifts = pgTable("shifts", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  employeeId: integer("employee_id").notNull().references(() => employees.id),
+  clockIn: timestamp("clock_in", { withTimezone: true }).notNull(),
+  clockOut: timestamp("clock_out", { withTimezone: true }).notNull(),
+  laborCostCents: integer("labor_cost_cents").notNull(),
+}, (t) => [index("shifts_scope_idx").on(t.tenantId, t.locationId, t.clockIn)]);
+
+// ── Operating expenses (rent, utilities, …) → enables true Net ────────────
+export const operatingExpenses = pgTable("operating_expenses", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  month: date("month").notNull(), // first day of month
+  category: text("category").notNull(), // rent | utilities | marketing | repairs | software | insurance
+  amountCents: integer("amount_cents").notNull(),
+}, (t) => [index("opex_scope_idx").on(t.tenantId, t.locationId, t.month)]);
+
+// ══ Mini apps ═════════════════════════════════════════════════════════════
+export const appStatusEnum = pgEnum("app_status", ["draft", "published", "archived"]);
+export const versionStatusEnum = pgEnum("version_status", ["building", "ready", "failed"]);
+export const connectionModeEnum = pgEnum("connection_mode", ["managed", "byok"]);
+export const feedbackKindEnum = pgEnum("feedback_kind", ["problem", "idea", "praise"]);
+export const feedbackStatusEnum = pgEnum("feedback_status", ["new", "planned", "fixed", "closed"]);
+
+export const apps = pgTable("apps", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  summary: text("summary").notNull().default(""),
+  icon: text("icon").notNull().default("Boxes"), // lucide icon name
+  status: appStatusEnum("status").notNull().default("draft"),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  publishedVersionId: integer("published_version_id"),
+  draftVersionId: integer("draft_version_id"),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("apps_tenant_idx").on(t.tenantId)]);
+
+/** Immutable snapshot of an app's source, manifest and compiled output. */
+export const appVersions = pgTable("app_versions", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  number: integer("number").notNull(),
+  files: jsonb("files").$type<Record<string, string>>().notNull(),
+  manifest: jsonb("manifest").notNull(),
+  bundleJs: text("bundle_js"),
+  bundleCss: text("bundle_css"),
+  status: versionStatusEnum("status").notNull().default("building"),
+  buildErrors: jsonb("build_errors").$type<string[]>(),
+  notes: text("notes"),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("app_versions_app_idx").on(t.appId)]);
+
+/** Who sees a published app: role and optional location (null = all locations). */
+export const appAudiences = pgTable("app_audiences", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  role: roleEnum("role").notNull(),
+  locationId: integer("location_id").references(() => locations.id),
+});
+
+/** App-owned data: one shared, tenant-scoped document table (see design doc). */
+export const appRecords = pgTable("app_records", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  collection: text("collection").notNull(),
+  locationId: integer("location_id").references(() => locations.id), // null = brand-level record
+  data: jsonb("data").notNull(),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("app_records_scope_idx").on(t.tenantId, t.appId, t.collection, t.locationId)]);
+
+/** Builder-editable settings: brand defaults (location null) + per-location overrides. */
+export const appSettings = pgTable("app_settings", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  locationId: integer("location_id").references(() => locations.id),
+  values: jsonb("values").$type<Record<string, unknown>>().notNull(),
+  updatedBy: integer("updated_by").notNull().references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Builder chat transcript (Anthropic message format). */
+export const appMessages = pgTable("app_messages", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  role: text("role").notNull(), // user | assistant
+  content: jsonb("content").notNull(), // content blocks
+  ui: jsonb("ui"), // rendered UI events (plan card, steps, connect card…)
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("app_messages_app_idx").on(t.appId, t.id)]);
+
+/** External service credentials. Secret is AES-256-GCM encrypted; never leaves the server. */
+export const connections = pgTable("connections", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  provider: text("provider").notNull(),
+  mode: connectionModeEnum("mode").notNull(),
+  secretCiphertext: text("secret_ciphertext"),
+  secretLast4: text("secret_last4"),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const connectionCalls = pgTable("connection_calls", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  provider: text("provider").notNull(),
+  path: text("path").notNull(),
+  status: integer("status").notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const appFeedback = pgTable("app_feedback", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  versionId: integer("version_id").notNull().references(() => appVersions.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  locationId: integer("location_id").references(() => locations.id),
+  kind: feedbackKindEnum("kind").notNull(),
+  body: text("body").notNull(),
+  context: jsonb("context"),
+  status: feedbackStatusEnum("status").notNull().default("new"),
+  fixedInVersion: integer("fixed_in_version"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const appFeedbackReplies = pgTable("app_feedback_replies", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  feedbackId: integer("feedback_id").notNull().references(() => appFeedback.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const appRequests = pgTable("app_requests", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  locationId: integer("location_id").references(() => locations.id),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  status: text("status").notNull().default("open"), // open | building | done | declined
+  appId: integer("app_id").references(() => apps.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const escalations = pgTable("escalations", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").references(() => apps.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  reason: text("reason").notNull(), // out_of_scope | build_failed | needs_capability
+  summary: text("summary").notNull(),
+  status: text("status").notNull().default("open"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** "New app" cards / feedback notifications per user. */
+export const appNotifications = pgTable("app_notifications", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  appId: integer("app_id").references(() => apps.id),
+  kind: text("kind").notNull(), // app_published | feedback_reply | feedback_fixed
+  body: text("body").notNull(),
+  seenAt: timestamp("seen_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

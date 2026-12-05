@@ -1,10 +1,10 @@
 import { getCtx } from "@/server/context";
+import { SubmitButton } from "@/components/pending";
 import { requestToolAction } from "@/server/apps/actions";
 import { PageHeader } from "@/components/platform";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
 
 export default async function RequestToolPage({ searchParams }: { searchParams: Promise<{ sent?: string }> }) {
   const ctx = await getCtx();
@@ -19,7 +19,7 @@ export default async function RequestToolPage({ searchParams }: { searchParams: 
             <Input id="title" name="title" required placeholder="e.g. See competitors near my store" className="bg-background" />
             <label className="text-[13px] font-medium" htmlFor="body">Details (optional)</label>
             <Textarea id="body" name="body" rows={4} className="bg-background" placeholder="What decisions would it help you make?" />
-            <div><Button type="submit" className="bg-brand text-white hover:bg-brand/90">Send request</Button></div>
+            <div><SubmitButton className="bg-brand text-white hover:bg-brand/90" pendingLabel="Sending…">Send request</SubmitButton></div>
           </form>
         )}
       </Card>

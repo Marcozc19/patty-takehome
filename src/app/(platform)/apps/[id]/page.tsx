@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LinkSpinner } from "@/components/pending";
 import { notFound } from "next/navigation";
 import { Pencil, SlidersHorizontal } from "lucide-react";
 import { client as sql } from "@/db";
@@ -59,7 +60,7 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
           </div>
         </div>
         {ctx.role === "corporate" && (
-          <Button asChild variant="outline" size="sm"><Link href={`/apps/${app.id}/build`}><Pencil size={14} /> Edit in builder</Link></Button>
+          <Button asChild variant="outline" size="sm"><Link href={`/apps/${app.id}/build`}><Pencil size={14} /> Edit in builder<LinkSpinner /></Link></Button>
         )}
       </header>
 

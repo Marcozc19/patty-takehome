@@ -28,7 +28,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         if (!open) return;
         try { controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`)); } catch { open = false; }
       };
-      const ping = setInterval(() => { if (open) try { controller.enqueue(enc.encode(": ping\n\n")); } catch { open = false; } }, 15_000);
+      // A heartbeat every few seconds: the page uses it to tell "still working" apart from "connection lost".
+      const ping = setInterval(() => { if (open) try { controller.enqueue(enc.encode(": ping\n\n")); } catch { open = false; } }, 5_000);
       try {
         await runAgent(ctx, app.id, action, send);
       } finally {

@@ -57,6 +57,18 @@ const MAX_AUTO_FIXES = 2; // preview crashed → automatic fix attempts
  */
 const FRUSTRATED = /\b(this|it) (still )?(isn'?t|is not|doesn'?t|does not) work(ing)?\b(?! (on|in|when|if|for|with))|nothing works|still broken|useless|frustrat|give up|giving up|this sucks|waste of (my )?time|fed up/i;
 
+/**
+ * What the builder is doing right now, in the builder's words. Sent to the page as it happens and never saved:
+ * it only fills the silence while the model writes a long tool call or a build runs.
+ */
+const TOOL_STATUS: Record<string, string> = {
+  get_schema: "Looking at your data", list_connections: "Checking your connections", ask_user: "Writing a question for you",
+  list_files: "Reviewing the app", read_file: "Reviewing the app", delete_file: "Tidying the app",
+  propose_plan: "Drafting the plan", update_manifest: "Updating the plan", check_query: "Checking a data query",
+  write_file: "Writing the app", build: "Building the preview", request_connection: "Setting up a connection", escalate: "Writing up what's needed",
+};
+const status = (send: Send, label: string) => send({ type: "status", payload: { label } });
+
 /** Per-request run state: when the request started, and whether it stopped only because it ran out of time. */
 type Run = { t0: number; resume: boolean };
 
@@ -135,6 +147,7 @@ async function handle(ctx: Ctx, s: Session, action: Action, emit: Emit, send: Se
       input = takeResults(s, w.callId, output);
     } else {
       if (s.state === "intake" || s.state === "escalated" && !s.approvedManifest) {
+        status(send, "Reading your request");
         const go = await intake(ctx, s, text, emit);
         if (!go.proceed) return;
         input.push({ role: "developer", content: go.note });
@@ -317,6 +330,7 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
     const timer = setTimeout(() => abort.abort(), Math.max(10_000, TURN_DEADLINE_MS - (Date.now() - run.t0)));
     let streamedText = "";
     let res;
+    status(send, "Thinking");
     try {
       const stream = openai().responses.stream({
         model: AGENT_MODEL,
@@ -330,6 +344,7 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
         store: true, // needed for previous_response_id chaining across HTTP requests
       }, { signal: abort.signal });
       stream.on("response.output_text.delta", (e) => { streamedText += e.delta; send({ type: "text_delta", payload: { delta: e.delta } }); });
+      stream.on("response.output_item.added", (e) => { if (e.item.type === "function_call") status(send, TOOL_STATUS[e.item.name] ?? "Looking things up"); });
       res = await stream.finalResponse();
     } catch (e) {
       if (!abort.signal.aborted) throw e;

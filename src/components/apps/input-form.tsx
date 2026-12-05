@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Loader2 } from "lucide-react";
 import type { InputDef } from "@/server/apps/manifest";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,11 +17,13 @@ type Values = Record<string, unknown>;
  * The "Use" form: rendered by the platform from the manifest's `inputs`, so every app asks for
  * its inputs the same way and the app opens straight to results.
  */
-export function InputForm({ inputs, defaults, locations, dataThrough, errors, submitLabel = "Run", onSubmit, compact, customCoordinates = false }: {
+export function InputForm({ inputs, defaults, locations, dataThrough, errors, submitLabel = "Run", onSubmit, compact, customCoordinates = false, busy = false }: {
   inputs: InputDef[]; defaults: Values; locations: Loc[]; dataThrough: string; errors?: Record<string, string>;
   /** Corporate only: location inputs may also take latitude/longitude. Location staff just get their restaurant. */
   customCoordinates?: boolean;
   submitLabel?: string; onSubmit: (values: Values) => void; compact?: boolean;
+  /** The submit is in flight (e.g. the results page is loading): spinner on the button, no second press. */
+  busy?: boolean;
 }) {
   const [values, setValues] = useState<Values>(defaults);
   const set = (k: string, v: unknown) => setValues((s) => ({ ...s, [k]: v }));
@@ -40,7 +43,7 @@ export function InputForm({ inputs, defaults, locations, dataThrough, errors, su
         </div>
       ))}
       <div className={compact ? "pb-0.5" : "sm:col-span-2"}>
-        <Button type="submit" className="bg-brand text-white hover:bg-brand/90">{submitLabel}</Button>
+        <Button type="submit" disabled={busy} aria-busy={busy || undefined} className="bg-brand text-white hover:bg-brand/90 disabled:opacity-80">{busy && <Loader2 className="animate-spin" aria-hidden />}{submitLabel}</Button>
       </div>
     </form>
   );

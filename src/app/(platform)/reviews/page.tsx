@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/pending";
 import { notFound } from "next/navigation";
 import clsx from "clsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -8,7 +9,6 @@ import { getReviewSummaries, getWeeklyRatings, listReviews, type ReviewSummary }
 import { getPnl } from "@/server/data/pnl";
 import { replyAction } from "@/server/actions";
 import {PageHeader, Section, Delta, Stars, Flag, FilterLink, th, td } from "@/components/platform";
-import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { MultiLineChart } from "@/components/charts";
 import { money, pct, delta, relDays, TARGETS } from "@/lib/format";
@@ -135,14 +135,14 @@ export default async function ReviewsPage({ searchParams }: { searchParams: SP }
                   </div>
                 ) : !corp ? (
                   <details className="group mt-2.5 max-w-[72ch]">
-                    <summary className="inline-flex cursor-pointer list-none rounded-md border border-border px-2.5 py-1 text-[12.5px] font-medium hover:bg-accent">Reply</summary>
+                    <summary className="inline-flex cursor-pointer list-none rounded-md border border-border px-2.5 py-1 text-[12.5px] font-medium transition-all select-none hover:bg-accent active:scale-[0.97] active:brightness-90">Reply</summary>
                     <form action={replyAction} className="mt-2 space-y-2">
                       <input type="hidden" name="reviewId" value={r.id} />
                       <label htmlFor={`reply-${r.id}`} className="sr-only">Reply to {r.author}</label>
                       <Textarea id={`reply-${r.id}`} name="reply" required rows={3} maxLength={1000}
                         placeholder={`Hi ${r.author.split(" ")[0]}, thanks for…`}
                         className="bg-card text-[13.5px]" />
-                      <Button size="sm" type="submit">Post reply</Button>
+                      <SubmitButton size="sm" pendingLabel="Posting…">Post reply</SubmitButton>
                     </form>
                   </details>
                 ) : (

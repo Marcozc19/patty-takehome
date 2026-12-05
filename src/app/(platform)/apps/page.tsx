@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LinkSpinner } from "@/components/pending";
 import { Plus, Pencil, Inbox } from "lucide-react";
 import { client as sql } from "@/db";
 import { getCtx } from "@/server/context";
@@ -28,8 +29,8 @@ export default async function AppsPage() {
     <>
       <PageHeader title="Apps" scope={isCorp ? `Tools for ${ctx.tenant.name}` : "Tools your team set up for you"}
         actions={isCorp
-          ? <Button asChild className="bg-brand text-white hover:bg-brand/90"><Link href="/apps/new"><Plus size={16} /> Build an app</Link></Button>
-          : <Button asChild variant="outline"><Link href="/apps/request">Request a tool</Link></Button>} />
+          ? <Button asChild className="bg-brand text-white hover:bg-brand/90"><Link href="/apps/new"><Plus size={16} /> Build an app<LinkSpinner /></Link></Button>
+          : <Button asChild variant="outline"><Link href="/apps/request">Request a tool<LinkSpinner /></Link></Button>} />
 
       {published.length === 0 && <p className="text-sm text-ink-2">No apps yet.</p>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -92,8 +93,8 @@ function AppCard({ app: a, isCorp }: { app: Awaited<ReturnType<typeof listAppsFo
         <span className="self-center">By {a.builderName}{a.publishedAt ? `, ${date(a.publishedAt)}` : ""}</span>
       </div>
       <div className="mt-4 flex gap-2 pt-1">
-        {live && <Button asChild size="sm" className="bg-brand text-white hover:bg-brand/90"><Link href={`/apps/${a.id}`}>Use</Link></Button>}
-        {isCorp && <Button asChild size="sm" variant="outline"><Link href={`/apps/${a.id}/build`}><Pencil size={14} /> {live ? "Edit" : "Open builder"}</Link></Button>}
+        {live && <Button asChild size="sm" className="bg-brand text-white hover:bg-brand/90"><Link href={`/apps/${a.id}`}>Use<LinkSpinner /></Link></Button>}
+        {isCorp && <Button asChild size="sm" variant="outline"><Link href={`/apps/${a.id}/build`}><Pencil size={14} /> {live ? "Edit" : "Open builder"}<LinkSpinner /></Link></Button>}
         {isCorp && <DeleteAppButton appId={a.id} name={a.name} published={live} />}
       </div>
     </Card>

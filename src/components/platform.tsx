@@ -3,6 +3,7 @@
  * (Mini apps will get the same shadcn components + these helpers.)
  */
 import Link from "next/link";
+import { LinkSpinner } from "./pending";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -78,7 +79,7 @@ export function Stars({ value, size = "sm" }: { value: number; size?: "sm" | "md
 export function FilterLink({ href, active, children }: { href: string; active: boolean; children: ReactNode }) {
   return (
     <Button asChild size="sm" variant={active ? "default" : "ghost"} className="h-7 px-2.5 text-[13px] font-normal">
-      <Link href={href} aria-current={active ? "true" : undefined}>{children}</Link>
+      <Link href={href} aria-current={active ? "true" : undefined}>{children}<LinkSpinner /></Link>
     </Button>
   );
 }

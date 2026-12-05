@@ -27,7 +27,7 @@ export type MenuResult = {
 export type MenuDeps = { readerKey: string | undefined; placesKey: () => Promise<string | undefined> };
 type Req = { path: string; query?: Record<string, string | number> };
 
-const TTL_MS = 7 * 86400_000, MAX_PAGES = 3, MAX_ITEMS = 150;
+const TTL_MS = 7 * 86400_000, MAX_PAGES = 4, MAX_ITEMS = 150;
 
 export async function webMenus(ctx: Ctx, req: Req, deps: MenuDeps): Promise<{ status: number; data: MenuResult }> {
   const placeId = String(req.query?.placeId ?? "");
@@ -93,7 +93,7 @@ async function scrape(key: string, url: string, withMenu = true): Promise<Scrape
 const MENU_URL = /menu|carta|speisekarte|\/order/i;
 const SKIP_HOSTS =/(^|\.)(facebook|instagram|twitter|x|tiktok|youtube|yelp|tripadvisor|google|doordash|ubereats|grubhub|opentable|resy|linkedin)\.com$/i;
 /** Menu pages linked from the site itself, best first. Only links that were on the page are ever followed. */
-function menuLinks(links: string[], from: string): string[] {
+function menuLinks(links: string[], from: string, fromMenuPage = false): string[] {
   const home = new URL(from);
   const scored = new Map<string, number>();
   for (const raw of links) {
@@ -103,15 +103,21 @@ function menuLinks(links: string[], from: string): string[] {
     u.hash = "";
     const href = u.toString(), p = (u.pathname + u.search).toLowerCase();
     if (href === from || href === home.origin + "/") continue;
-    const sameSite = u.hostname.replace(/^www\./, "") === home.hostname.replace(/^www\./, "");
+    const host = u.hostname.replace(/^www\./, ""), homeHost = home.hostname.replace(/^www\./, "");
+    const sameSite = host === homeHost || host.endsWith("." + homeHost); // order.restaurant.com belongs to restaurant.com
+    if (/gift-?cards?|careers|privacy|terms/.test(p)) continue;
+    const file = /\.(pdf|png|jpe?g|webp)$/.test(u.pathname.toLowerCase());
     // Ordering pages the restaurant itself links to: often the only place its prices are published.
-    const ordering = /(toasttab|toast\.site|square\.site|squareup|clover|chownow|olo|bentobox|popmenu|menufy|slicelife)\.|(^|\.)order\.online$/i.test(u.hostname);
+    const ordering = /(toasttab|toast\.site|square\.site|squareup|clover|chownow|olo|bentobox|popmenu|menufy|slicelife)\.|(^|\.)order\.online$/i.test(u.hostname)
+      || (sameSite && /^orders?\./.test(host));
     let score = 0;
     if (/menu|carta|speisekarte/.test(p)) score += 3;
     else if (ordering || (sameSite && /\/(food|eat|order|lunch|dinner|drinks)\b/.test(p))) score += 2;
+    // On the menu page itself, the menu is often a PDF whose file name says nothing ("Main_Fall_26.pdf"), sometimes on a file host.
+    if (fromMenuPage && /\.pdf$/.test(u.pathname.toLowerCase())) score = Math.max(score, 3);
     if (score === 0) continue;
     if (sameSite) score += 1;
-    if (/\.(pdf|png|jpe?g|webp)$/.test(u.pathname.toLowerCase())) score += 1; // menu files: the reader parses PDFs and OCRs images
+    if (file) score += 1; // menu files: the reader parses PDFs and OCRs images
     scored.set(href, Math.max(scored.get(href) ?? 0, score));
   }
   return [...scored.entries()].sort((a, b) => b[1] - a[1]).map(([href]) => href);
@@ -120,7 +126,7 @@ function menuLinks(links: string[], from: string): string[] {
 export async function readMenu(key: string, website: string): Promise<Pick<MenuResult, "status" | "note" | "items" | "sourceUrls" | "dropped">> {
   const queue = [website], seen = new Set<string>();
   const pages: { url: string; kept: MenuItem[]; priced: number }[] = [];
-  let dropped = 0, readAny = false;
+  let dropped = 0, readAny = false, followedFiles = false;
   while (queue.length && seen.size < MAX_PAGES) {
     const url = queue.shift()!;
     if (seen.has(url)) continue;
@@ -136,7 +142,12 @@ export async function readMenu(key: string, website: string): Promise<Pick<MenuR
     const priced = kept.filter((i) => i.price !== null).length;
     pages.push({ url, kept, priced });
     if (priced >= 5) break; // a real menu page; no need to read further
-    if (seen.size === 1) queue.push(...menuLinks(page.links ?? [], url).slice(0, MAX_PAGES - 1)); // only follow links from the official home page
+    if (seen.size === 1) queue.push(...menuLinks(page.links ?? [], url).slice(0, MAX_PAGES - 1)); // links from the official home page
+    // One more step, only from the site's own menu page and only to menu files: many restaurants publish the menu as a PDF there.
+    else if (!followedFiles && MENU_URL.test(url)) {
+      const files = menuLinks(page.links ?? [], url, true).filter((l) => /\.(pdf|png|jpe?g|webp)(\?|$)/i.test(l) && !seen.has(l));
+      if (files.length) { followedFiles = true; queue.unshift(...files.slice(0, 2)); }
+    }
   }
   // Prefer pages that are clearly menus (several priced items). A home page that only mentions a dish or two in
   // passing would otherwise crowd out the menu, so it is used only when nothing better was found.

@@ -34,15 +34,15 @@ Each question raised in the kickoff, with the short answer and where the detail 
 | What if they want to create a table? Do we run migrations on our DB? | They declare a collection instead. It is a logical table inside `app_records`, so there are no migrations and nothing to provision. | Data access, Tier 2 |
 | Do we provision databases or tables per customer? | No. One shared schema scoped by tenant. Per-app tables are a v2 option for heavy apps only. | Tradeoffs |
 | How do we stop an app reading another customer's data? | Layers: the app's token is scoped to one tenant and app; the gateway only serves reads declared in the manifest; every read is filtered by tenant on the server; production adds Postgres RLS. A wrong request still returns only the caller's tenant. | Data access; Build, deploy, runtime and access |
-| How do we make sure an app only shows data for the exact user? | Scope follows the signed-in user, set by the server, never by the app: tenant, location IDs and user ID come from the token per request. GMs get only their locations; collections can be marked `own_rows` so each user sees only rows they created. | Data access |
-| How do we keep agent-written queries safe and predictable? | Queries are fixed at build time, checked in `build_and_check`, and frozen into the manifest. Runtime only passes bound parameters. | Data access, Tier 1 |
+| How do we make sure an app only shows data for the exact user? | Scope follows the signed-in user, set by the server, never by the app: tenant, location IDs and user ID come from the token per request. Location staff (GM, assistant GM, kitchen manager) get only their location. Each collection has write rules per role (who may add; edit or delete none / own / all; fields only some roles may set), enforced by the gateway. | Data access |
+| How do we keep agent-written queries safe and predictable? | The agent writes no SQL. Apps call fixed, parameterised resources (`platform.data.query(resource, params)`); the manifest lists which ones, and the gateway rejects the rest. | Data access, Tier 1 |
 | How do we store external API keys? Where does a custom tool's key live and how is it managed? | As a tenant-level connection, encrypted at rest. Set up from a card in the builder chat, checked on save, reusable across apps, rotated by pasting a new key. A server-side proxy adds it to each call; the browser, code and LLM never see it. | External APIs and secrets |
 | How do we deploy? | Publishing moves the app's published pointer to a built version. Rollback moves it back. The bundle runs in a sandboxed iframe on an opaque origin. | Build, deploy, runtime and access |
 | How does auth work? | Users sign in to the platform as usual. The platform hands the iframe a short-lived token for that user, tenant and app; the app never handles login. | Build, deploy, runtime and access |
-| How do roles and sharing work? | Corporate users build. Publishing picks an audience of roles × locations, and the app shows up in those users' sidebar. | Build, deploy, runtime and access |
+| How do roles and sharing work? | Corporate users build. Publishing picks an audience of roles (corporate, GM, assistant GM, kitchen manager) × locations, and the app shows up for those users. Inside an app, write rules per role are in the manifest and enforced by the gateway. | Build, deploy, runtime and access |
 | How does the whole thing work architecturally? | Builder UI → agent harness → compiler; published apps run in an iframe whose only exit is the gateway, which routes to platform data, app records, the secrets proxy and AI. | Architecture |
 | What is the user experience? | The builder chats, approves a short plan, watches a live preview, connects keys from cards in the chat, then publishes. Operators just open the app from the sidebar. | `mini-apps-ux-design.md`; Walkthroughs |
-| If someone asks for something huge ("build Linux") or gets stuck, how do we know to get involved? | The intake check catches oversized asks before any code is written; during the build, stuck signals trigger a smaller-version offer, then a row in the `escalations` log. | Scope control and human escalation |
+| If someone asks for something huge ("build Linux") or gets stuck, how do we know to get involved? | Unreasonable asks ("build Linux") are simply rejected at intake with a clear message: no plan, no agent run, no hand-off. For legitimate requests, during the build, stuck signals trigger a smaller-version offer, then a row in `escalations`, which the Patty team sees in its inbox (`/team`) and, if configured, in Slack via webhook. | Scope control and human escalation |
 | Does the platform exist separately from the builder? | Yes. The restaurant platform (menu, recipes, purchases, reviews, locations, seeded data) is its own app; the builder is one area in it, and mini apps run inside it. | Overview and goals |
 
 ## Architecture
@@ -88,8 +88,8 @@ The harness is a server-side tool-use loop on the OpenAI Responses API, streamed
 
 **Loop**
 
-1. **Intake** — a cheap classifier call scores the request (see Scope control). In-scope requests continue; out-of-scope ones get a smaller alternative or an escalation offer.
-2. **Clarify** — at most 2 questions, as tap chips.
+1. **Intake** — a cheap classifier call scores the request (see Scope control). In-scope requests continue. Unreasonable ones are rejected outright. Legitimate ones that need something missing are built as far as possible and the gap is escalated.
+2. **Clarify** — the agent asks every question whose answer would change what gets built (no cap), one at a time, as tap chips where possible. It does not ask what the data or the request already answers.
 3. **Plan** — the agent reads the platform schema and connection catalog, then calls `propose_plan` with a draft manifest. That renders as the plan card (what it does, data it reads, data it stores, outside services, who sees it). The builder approves or edits before code is written.
 4. **Build** — the agent writes files and manifest entries through tools, never free-form.
 5. **Check** — `build` runs; failures go back to the agent with the errors. Up to 5 fix attempts.
@@ -115,7 +115,7 @@ The harness is a server-side tool-use loop on the OpenAI Responses API, streamed
 - Per-session budgets: max agent turns, max tokens, max wall-clock time. Hitting any one triggers escalation, not a silent stop.
 - Max file count and bundle size; dependency allowlist enforced by the compiler.
 - The agent's context never contains secret values or other tenants' data — schema and sample rows are scoped to the builder's tenant.
-- System prompt pins the package contract, the SDK types, allowed components, design rules and the reference app (`src/miniapps/gm-bonus`). Code that calls `fetch`, `window.parent`, `localStorage` or `eval` directly fails the import/lint policy in `build`.
+- System prompt pins the package contract, the SDK types, allowed components, design rules and a generic code skeleton (`src/server/agent/prompt-skeleton.md`: file layout, an App.tsx outline with placeholders, one snippet per SDK call). It holds no example app, so each build is the agent's own work. Code that calls `fetch`, `window.parent`, `localStorage` or `eval` directly, or imports outside its own files, fails the lint/import policy in `build` (early feedback; the sandbox is the boundary).
 
 ### Agent topology: one agent, no multi-agent framework
 
@@ -172,7 +172,7 @@ Apps never write to core tables and never trigger migrations. (Mechanism as buil
 - Collections are declared in the manifest with a JSON schema; the gateway validates every write against it. Example: `bonus_rules`, `payout_history` for the GM bonus calculator.
 - No per-app tables means no provisioning and no migrations. Schema changes between app versions are additive; a breaking change gets a new collection name.
 
-**Per-user scope.** Every request derives tenant, location IDs and user ID from the token, never from app code. Resources filter by location for GMs. Each collection's visibility mirrors the platform (GMs: own location + brand-level read-only; corporate: all), and a collection may additionally be `own_rows` (each user sees and edits only rows where `created_by` is them). The gateway enforces it, so a generated app can't widen its own access.
+**Per-user scope.** Every request derives tenant, location IDs and user ID from the token, never from app code. Resources filter by location for GMs. Each collection's visibility mirrors the platform (GMs: own location + brand-level read-only; corporate: all), and each collection carries write rules per role (`access`: insert yes/no; update and remove `none` / `own` / `all`; `restrictedFields` that only some roles may set). The gateway enforces them, so a generated app can't widen its own access, and hiding a button is never the permission.
 
 **Tier 3: Writes to core platform data** — not allowed in v1. v2 adds a small set of allowlisted actions.
 
@@ -195,7 +195,7 @@ As built — see `mini-apps-tech-design.md` §1 and §6: immutable `app_versions
 
 ## Scope control and human escalation
 
-The harness catches oversized requests at intake and watches for stuck sessions during the build. When either happens it first offers a smaller version, then hands off to the Patty team with full context. The user is never left with a silent failure.
+The harness rejects unreasonable requests at intake, and for legitimate ones it flags missing pieces and watches for stuck sessions during the build. When a legitimate request is blocked it first offers a smaller version, then hands off to the Patty team with full context. The user is never left with a silent failure.
 
 **1. Intake scope check**
 
@@ -205,7 +205,7 @@ The harness catches oversized requests at intake and watches for stuck sessions 
 | Needs a connection not in the catalog | "Pull our Toast POS data" | Build what's possible in mock mode + escalate for the connection |
 | Needs data not in any resource | "Use our payroll history" | Escalate for a new resource |
 | Needs writes to core data or server code | "Auto-place purchase orders nightly" | Offer a read-only version + escalate |
-| Not a mini app | "Build a version of Linux" | Decline and suggest what a mini app could do instead |
+| Not a mini app | "Build a version of Linux" | Rejected outright with a plain message. Not an escalation: nothing for the Patty team to follow up. Kept only in the session log |
 
 **2. Stuck signals during the build**
 
@@ -221,9 +221,9 @@ The harness catches oversized requests at intake and watches for stuck sessions 
 2. **Soft** — the agent tells the user plainly what isn't working and offers a smaller version or a different approach, as a multiple-choice `ask_user`.
 3. **Hard** — `escalate(reason, severity)` writes an `escalations` row. The chat shows the escalation card ("Ask our team for help" in the UX doc; "The Patty team has been looped in and will follow up"). The draft stays saved so a Patty engineer can pick it up and hand it back.
 
-**4. Escalation log (v1: database only)**
+**4. Escalation log and team inbox**
 
-In v1 there is no escalation UI and no alerting. Every escalation is one row in the `escalations` table, written so that the Patty team can read the table directly and see which tenant, which user, what they asked for, and what blocked them.
+Every escalation is one row in the `escalations` table. The Patty team reads them in an internal inbox at `/team` (all customers, sorted by severity, with status buttons), and an optional `ESCALATION_WEBHOOK_URL` posts each one to Slack or Teams. Each row says which tenant, which user, what they asked for, and what blocked them.
 
 | Field | Type | What it captures |
 | --- | --- | --- |
@@ -256,7 +256,7 @@ Prompt: *"Build me a simple GM bonus calculator based on 5-star ratings."*
 5. **Check and preview:** the preview shows real numbers from the tenant's data; View as a GM shows only their location.
 6. **Publish:** audience = corporate + GMs at all locations.
 
-No API keys, no migrations, no new tables. (Reference implementation: `src/miniapps/gm-bonus`.)
+No API keys, no migrations, no new tables.
 
 ### Competitor research map (external API + secrets)
 
@@ -301,7 +301,7 @@ Existing tables (`apps`, `app_versions`, `app_audiences`, `app_records`, `app_se
 
 **Open questions**
 
-- Alerting for escalations (Slack or WhatsApp) is deferred; v1 only logs to the database.
+- Escalation alerting is a generic webhook today; paging and assignment are deferred.
 - Review step before publish for apps that read sensitive data?
 - Limits per plan: number of apps, AI and proxy usage included before metering.
 
@@ -322,4 +322,9 @@ Code: `src/server/agent/` (controller, tools, prompt, session), SSE endpoint `sr
 - **Render check**: the preview iframe reports runtime errors to the builder page, which sends them back to the agent automatically (at most 2 automatic fixes per build).
 - **Inputs layer** (new, per Marco): the manifest declares `inputs` (text, textarea, number, boolean, select, month, date, location). The run page shows them as the "Use" form; the server validates them (a picked location must be the user's own; its coordinates come from the platform) and passes them to the app as `platform.inputs`.
 - **Keys**: only `OPENAI_API_KEY` is needed to run. Google Places is requested from the builder through the Connect card when an app needs it; drafts get sample data until then. Publishing is blocked until required connections exist.
-- **Not built yet**: idle-after-error detection (needs a background job), the "same request rephrased 3 times" classifier, escalation alerting, version rollback UI.
+- **Roles and write rules** (Dec 5): location roles `gm`, `agm`, `kitchen_manager`; per-collection `access` in the manifest, enforced in `store.ts`; publish dialog picks roles × locations.
+- **Team inbox** (Dec 5): `/team` plus optional `ESCALATION_WEBHOOK_URL`, for legitimate requests that are blocked or stuck. Unreasonable requests are rejected at intake and never reach it.
+- **Clarifying** (Dec 5, per Marco): no cap on questions before the plan.
+- **Fixed AI output shapes** (Dec 5, per Marco): `aiOutputs` in the manifest, enforced with OpenAI structured outputs and validated by the gateway; one optional focus input and one free-text field are the only flexible parts.
+- **Opening behavior** (Dec 5, per Marco): `open: direct | form` per app; direct apps start on the user's own restaurant and current period with inputs as filters.
+- **Not built yet**: idle-after-error detection (needs a background job), the "same request rephrased 3 times" classifier, version rollback UI. `define_collection` is folded into the manifest (`propose_plan` / `update_manifest`). `CLAUDE.md` and `mini-apps-ux-design.md` referenced above are not in this repo.

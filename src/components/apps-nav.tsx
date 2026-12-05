@@ -10,7 +10,7 @@ import { AppIcon } from "./app-icon";
  *  GM: the apps published to them + "Request a tool".
  * Apps sit next to native pages on purpose: to a GM they're just part of the platform.
  */
-export function AppsNav({ apps, role }: { apps: SidebarApp[]; role: "corporate" | "gm" }) {
+export function AppsNav({ apps, role }: { apps: SidebarApp[]; role: "corporate" | "gm" | "agm" | "kitchen_manager" }) {
   return (
     <div className="mt-6">
       <div className="px-3 pb-1.5 text-xs font-medium text-ink-3">Apps</div>

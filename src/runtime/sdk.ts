@@ -56,7 +56,10 @@ function collection(name: string) {
 
 export const platform = {
   context: boot.context,
-  data: { query: (resource: string, params?: unknown) => call<unknown[]>("data.query", { resource, params: params ?? {} }) },
+  data: {
+    query: (resource: string, params?: unknown) => call<unknown[]>("data.query", { resource, params: params ?? {} }),
+    run: (name: string, params?: unknown) => call<unknown[]>("data.run", { name, params: params ?? {} }),
+  },
   store: collection,
   settings: ownLoc ? resolvedFor(ownLoc) : boot.settings.brand,
   settingsFor: resolvedFor,
@@ -80,6 +83,22 @@ export function useData(resource: string, params?: unknown) {
       .then((data) => run === latest.current && setState({ data, loading: false, error: null }))
       .catch((e: Error) => run === latest.current && setState({ data: undefined, loading: false, error: e.message }));
   }, [resource, key, tick]);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  return { ...state, reload };
+}
+
+export function useQuery(name: string, params?: unknown) {
+  const [state, setState] = useState<{ data: unknown[] | undefined; loading: boolean; error: string | null }>({ data: undefined, loading: true, error: null });
+  const [tick, setTick] = useState(0);
+  const key = keyOf(params);
+  const latest = useRef(0);
+  useEffect(() => {
+    const run = ++latest.current;
+    setState((s) => ({ ...s, loading: true, error: null }));
+    platform.data.run(name, JSON.parse(key))
+      .then((data) => run === latest.current && setState({ data, loading: false, error: null }))
+      .catch((e: Error) => run === latest.current && setState({ data: undefined, loading: false, error: e.message }));
+  }, [name, key, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
   return { ...state, reload };
 }

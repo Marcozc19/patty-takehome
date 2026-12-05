@@ -1,7 +1,9 @@
 import type { CSSProperties } from "react";
+import Link from "next/link";
 import { client as sql } from "@/db";
 import { getCtx } from "@/server/context";
-import { Nav } from "@/components/nav";
+import { Settings } from "lucide-react";
+import { Nav, NavLink } from "@/components/nav";
 import { AppsNav } from "@/components/apps-nav";
 import { listSidebarApps } from "@/server/data/apps";
 import { UserSwitcher } from "@/components/user-switcher";
@@ -31,11 +33,14 @@ export default async function PlatformLayout({ children }: { children: React.Rea
         <Nav />
         <AppsNav apps={apps} role={ctx.role} />
         <div className="mt-auto pt-6">
+          {ctx.role === "corporate" && <div className="mb-4"><NavLink href="/settings" icon={<Settings size={16} strokeWidth={1.75} />}>Settings</NavLink></div>}
           <div className="mb-3 px-2">
             <div className="text-[13.5px] font-medium">{ctx.user.name}</div>
             <div className="text-xs text-ink-3">{ctx.user.title}</div>
           </div>
           <UserSwitcher users={users.map((u) => ({ id: u.id, name: u.name, title: u.title, tenant: u.tenant }))} currentId={ctx.user.id} />
+          {/* Demo-only shortcut to the internal page where the Patty team sees builder hand-offs. */}
+          <Link href="/team" className="mt-2 block px-1 text-xs text-ink-3 underline-offset-2 hover:underline">Patty team inbox (internal)</Link>
         </div>
       </aside>
       <main className="min-w-0 px-5 py-7 md:px-10">

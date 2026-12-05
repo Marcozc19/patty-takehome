@@ -8,12 +8,13 @@
  */
 declare module "@platform/sdk" {
   // ── Context (available synchronously) ──────────────────────────────────
-  export type Role = "corporate" | "gm";
+  /** "corporate" sees every location. "gm", "agm" (assistant GM) and "kitchen_manager" work at one location and see only that one. */
+  export type Role = "corporate" | "gm" | "agm" | "kitchen_manager";
   export interface Location { id: number; name: string; address: string; city: string; lat: number; lng: number }
   export interface User { id: number; name: string; title: string; role: Role; locationId: number | null }
   export interface PlatformContext {
     user: User;
-    /** Locations this user can see. GM → exactly one. Corporate → all of the brand's locations. */
+    /** Locations this user can see. GM / assistant GM / kitchen manager → exactly one. Corporate → all of the brand's locations. */
     locations: Location[];
     tenant: { name: string; cuisine: string };
     /** Latest date with sales data (data is loaded nightly). Use as "today" for date math. */
@@ -70,7 +71,16 @@ declare module "@platform/sdk" {
 
   export interface Platform {
     context: PlatformContext;
-    data: { query<R extends ResourceName>(resource: R, params?: Resources[R]["params"]): Promise<Resources[R]["row"][]> };
+    data: {
+      query<R extends ResourceName>(resource: R, params?: Resources[R]["params"]): Promise<Resources[R]["row"][]>;
+      /**
+       * Run one of this app's own stored queries (declared in the manifest as `queries: [{ name, description, sql, params }]`).
+       * Pass the query's name and a value for each of its parameters; rows come back with the column names the query's SELECT gives.
+       * The SQL is fixed when the app is built: it can't be sent or changed at run time. Rows are always limited to what this
+       * user may see. Money columns ending in `_cents` are cents. At most 2,000 rows. Rejects with a plain message on failure.
+       */
+      run<T = Record<string, unknown>>(name: string, params?: Record<string, string | number | boolean | null>): Promise<T[]>;
+    };
     store<T extends object = Record<string, unknown>>(collection: string): Collection<T>;
     /** Resolved settings for the user's own location (GM) or brand defaults (corporate). */
     settings: Record<string, SettingValue>;
@@ -83,13 +93,23 @@ declare module "@platform/sdk" {
     inputs: Record<string, InputValue>;
     /** Call an external service through the platform proxy. The API key is added server-side. */
     fetch<T = unknown>(connection: string, req: FetchRequest): Promise<FetchResponse<T>>;
-    ai: { complete(req: { prompt: string; system?: string; maxTokens?: number }): Promise<{ text: string }> };
+    /**
+     * Text-only AI helper (no tools, no data access).
+     * For structured results, declare the shape in the manifest (`aiOutputs: [{ name, description, schema }]`) and pass its
+     * name as `output`: the platform forces the reply to match that shape and validates it, then returns it as `data`
+     * (every declared field is present). The shape is fixed when the app is built; it can't be sent at run time.
+     * Rejects with a plain message if the AI is unavailable or the reply didn't match: catch it and show it.
+     */
+    ai: { complete<T = unknown>(req: { prompt: string; system?: string; maxTokens?: number; output?: string }): Promise<{ text: string; data?: T }> };
   }
   export const platform: Platform;
 
   // ── React hooks (preferred inside components) ──────────────────────────
   export function useData<R extends ResourceName>(resource: R, params?: Resources[R]["params"]):
     { data: Resources[R]["row"][] | undefined; loading: boolean; error: string | null; reload: () => void };
+  /** Hook form of platform.data.run: runs the stored query and re-runs it when the params change. */
+  export function useQuery<T = Record<string, unknown>>(name: string, params?: Record<string, string | number | boolean | null>):
+    { data: T[] | undefined; loading: boolean; error: string | null; reload: () => void };
   export function useCollection<T extends object = Record<string, unknown>>(collection: string, opts?: { where?: Partial<T>; locationId?: number }):
     { records: StoredRecord<T>[]; loading: boolean; error: string | null; reload: () => void; collection: Collection<T> };
 }

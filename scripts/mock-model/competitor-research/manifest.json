@@ -1,0 +1,303 @@
+{
+  "name": "Competitor Research",
+  "icon": "MapPinned",
+  "type": "explorer",
+  "summary": "See restaurants competing near a location on a map and compare their menus and prices to ours.",
+  "about": {
+    "uses": [
+      "Google Maps: nearby restaurants, ratings, price ranges, what they serve and recent guest reviews",
+      "Our menu and prices",
+      "AI to compare their menu and prices with ours"
+    ],
+    "youChoose": [
+      "Nothing to start: it opens on your own restaurant with a 1 mile radius",
+      "Change the location, radius or what to focus on any time"
+    ],
+    "youGet": [
+      "A map and list of nearby competitors",
+      "For each one: who is cheaper (with the numbers), what we both sell, what they have that we don't, what their guests praise and complain about, and three moves for us",
+      "Saved comparisons, notes and pins your team can share"
+    ]
+  },
+  "roles": {
+    "corporate": "Can research around any location or coordinates and sees everyone's notes.",
+    "gm": "Researches around their own store and keeps notes for their location."
+  },
+  "data": [
+    "menu"
+  ],
+  "collections": [
+    {
+      "name": "competitor_notes",
+      "description": "Notes and pins on competitors",
+      "schema": {
+        "type": "object",
+        "required": [
+          "placeId",
+          "name",
+          "note",
+          "pinned"
+        ],
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "comparisons",
+      "description": "Saved menu and price comparisons, one per competitor, shared with the team",
+      "schema": {
+        "type": "object",
+        "required": [
+          "placeId",
+          "name",
+          "comparedOn",
+          "theirPrices",
+          "ourPrices",
+          "sources",
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "comparedOn": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "theirPrices": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "ourPrices": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pricePosition",
+              "priceEvidence",
+              "summary",
+              "theirMenu",
+              "overlap",
+              "gaps",
+              "guestsPraise",
+              "guestsComplain",
+              "opportunities"
+            ],
+            "properties": {
+              "pricePosition": {
+                "type": "string",
+                "enum": [
+                  "cheaper",
+                  "similar",
+                  "pricier",
+                  "unknown"
+                ]
+              },
+              "priceEvidence": {
+                "type": "string",
+                "maxLength": 600
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "theirMenu": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "overlap": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "gaps": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "guestsPraise": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "guestsComplain": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "opportunities": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "anythingElse": {
+                "type": "string",
+                "maxLength": 2000
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "settings": [],
+  "inputs": [
+    {
+      "key": "center",
+      "label": "Location",
+      "type": "location",
+      "required": true,
+      "allowCustomCoordinates": true,
+      "description": "Starts at your own restaurant. Corporate can pick any location or enter coordinates."
+    },
+    {
+      "key": "radiusMiles",
+      "label": "Radius",
+      "type": "number",
+      "required": true,
+      "default": 1,
+      "min": 0.25,
+      "max": 10,
+      "unit": "miles"
+    },
+    {
+      "key": "focus",
+      "label": "What should I focus on?",
+      "type": "textarea",
+      "required": false,
+      "placeholder": "e.g. burrito prices, lunch combos, vegetarian options"
+    }
+  ],
+  "connections": [
+    "google_places"
+  ],
+  "ai": true,
+  "aiOutputs": [
+    {
+      "name": "comparison",
+      "description": "Menu and price comparison of one competitor against us",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "pricePosition": {
+            "type": "string",
+            "enum": [
+              "cheaper",
+              "similar",
+              "pricier",
+              "unknown"
+            ],
+            "description": "The competitor relative to us"
+          },
+          "priceEvidence": {
+            "type": "string",
+            "description": "One sentence with the numbers compared: their typical spend or quoted prices vs our price bands"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Two sentences a GM can act on"
+          },
+          "theirMenu": {
+            "type": "array",
+            "description": "Up to 6 dishes or categories they sell, only ones mentioned in Google's description or guest reviews",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overlap": {
+            "type": "array",
+            "description": "Dishes or categories we both sell, naming our item",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "description": "Things they sell or offer that we don't: dishes, dayparts, alcohol, delivery",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guestsPraise": {
+            "type": "array",
+            "description": "Up to 3 things their guests praise",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guestsComplain": {
+            "type": "array",
+            "description": "Up to 3 things their guests complain about",
+            "items": {
+              "type": "string"
+            }
+          },
+          "opportunities": {
+            "type": "array",
+            "description": "Exactly 3 concrete moves for us, each naming one of our menu items or a price",
+            "items": {
+              "type": "string"
+            }
+          },
+          "anythingElse": {
+            "type": "string",
+            "description": "Free text for anything useful that doesn't fit the sections above, especially what the reader asked to focus on. Empty string if nothing."
+          }
+        }
+      }
+    }
+  ],
+  "open": "direct"
+}

@@ -17,7 +17,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col gap-5">
-      {user.role === "gm" ? <GmView month={selected} /> : <CorporateView month={selected} />}
+      {user.role === "corporate" ? <CorporateView month={selected} /> : <GmView month={selected} />}
     </div>
   );
 }

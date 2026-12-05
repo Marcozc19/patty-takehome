@@ -61,6 +61,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "access": {
+        "corporate": {
+          "insert": true,
+          "update": "all",
+          "remove": "all"
+        },
+        "gm": {
+          "insert": true,
+          "update": "none",
+          "remove": "none"
+        },
+        "agm": {
+          "insert": false,
+          "update": "none",
+          "remove": "none"
+        },
+        "kitchen_manager": {
+          "insert": false,
+          "update": "none",
+          "remove": "none"
+        },
+        "restrictedFields": {
+          "status": {
+            "roles": [
+              "corporate"
+            ],
+            "insertValue": "pending"
+          },
+          "approvedBy": {
+            "roles": [
+              "corporate"
+            ]
+          }
+        }
       }
     }
   ],
@@ -103,5 +138,6 @@
       "required": true,
       "description": "Defaults to the last full month."
     }
-  ]
+  ],
+  "open": "direct"
 }

@@ -9,5 +9,7 @@ const sql = postgres(process.env.DATABASE_URL!, { max: 1 });
 (async () => {
   const [old] = await sql`select 1 from information_schema.columns where table_name = 'escalations' and column_name = 'reason'`;
   if (old) { await sql`drop table escalations`; console.log("Dropped old escalations table (will be recreated)."); }
+  // An earlier ticket card had a separate "anything to add" box; the card now only asks what the builder wants.
+  await sql`alter table if exists escalations drop column if exists user_context`;
   await sql.end();
 })();

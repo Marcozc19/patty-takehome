@@ -7,6 +7,7 @@ import { resolveSettings } from "@/server/apps/store";
 import { getPeriod } from "@/server/period";
 import { resolveInputs, inputDefaults } from "@/server/apps/inputs";
 import { decodeInputs } from "@/lib/inputs-codec";
+import { recordRun } from "@/server/apps/runs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ versionI
   const resolved = rawInputs ? resolveInputs(ctx, version.manifest, rawInputs, period.asOf) : null;
   if (resolved && !resolved.ok) return new Response("Invalid inputs: " + Object.values(resolved.errors).join(" "), { status: 400 });
   const inputs = resolved?.ok ? resolved.values : inputDefaults(ctx, version.manifest, period.asOf);
+
+  await recordRun(token, url.searchParams.get("t")!, { locationId: user.location_id, inputs });
 
   const boot = {
     context: {

@@ -9,14 +9,14 @@ const sql = postgres(process.env.DATABASE_URL!, { max: 1, prepare: false });
   if (mode === "cleanup") {
     const ids = (await sql`select id from apps where slug = 'sandbox-probe'`).map((r) => r.id);
     if (ids.length) {
-      await sql`delete from app_records where app_id in ${sql(ids)}`; await sql`delete from app_audiences where app_id in ${sql(ids)}`;
+      await sql`delete from app_records where app_id in ${sql(ids)}`; await sql`delete from app_runs where app_id in ${sql(ids)}`; await sql`delete from app_audiences where app_id in ${sql(ids)}`;
       await sql`update apps set published_version_id = null where id in ${sql(ids)}`; await sql`delete from app_versions where app_id in ${sql(ids)}`;
       await sql`delete from app_notifications where app_id in ${sql(ids)}`; await sql`delete from apps where id in ${sql(ids)}`;
     }
     console.log("cleaned"); return sql.end();
   }
   const files = { "App.tsx": readFileSync("scripts/probe-app/App.tsx", "utf8") };
-  const built = await compileApp(files);
+  const built = await compileApp(files, { lint: false }); // the probe attempts the blocked calls on purpose
   if (!built.ok) { console.error(built.errors); process.exit(1); }
   const manifest = { name: "Sandbox probe", icon: "ShieldAlert", type: "report", summary: "Security test", about: { uses: [], youChoose: [], youGet: [] },
     roles: { corporate: "-", gm: "-" }, data: ["reviews"], collections: [{ name: "notes", description: "x", schema: { type: "object", required: ["text"], properties: { text: { type: "string" } }, additionalProperties: false } }],

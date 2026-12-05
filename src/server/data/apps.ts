@@ -1,6 +1,6 @@
 import "server-only";
 import { client as sql } from "@/db";
-import type { Ctx } from "../context";
+import type { Ctx, Role } from "../context";
 import { parseManifest, type Manifest } from "../apps/manifest";
 import { signAppToken } from "../apps/token";
 
@@ -66,7 +66,7 @@ export async function mintAppToken(ctx: Ctx, app: { id: number; version: { id: n
 export async function getSettingsForDisplay(ctx: Ctx, appId: number, manifest: Manifest) {
   const rows = await sql`select location_id, values from app_settings where tenant_id = ${ctx.tenantId} and app_id = ${appId}`;
   const brand = rows.find((r) => r.location_id === null)?.values ?? {};
-  const own = ctx.role === "gm" ? rows.find((r) => r.location_id === ctx.locationIds[0])?.values ?? {} : {};
+  const own = ctx.role !== "corporate" ? rows.find((r) => r.location_id === ctx.locationIds[0])?.values ?? {} : {};
   return manifest.settings.map((s) => ({ ...s, value: (s.perLocation && own[s.key] !== undefined ? own[s.key] : brand[s.key]) ?? s.default }));
 }
 
@@ -116,10 +116,12 @@ function describeAudience(raw: string | null): string {
   if (!raw) return "Not published";
   const parts = raw.split(",");
   const corp = parts.some((p) => p.startsWith("corporate"));
-  const gmAll = parts.includes("gm:all");
-  const gmSome = parts.filter((p) => p.startsWith("gm:") && p !== "gm:all").map((p) => p.slice(3));
-  const gm = gmAll ? "all GMs" : gmSome.length ? `GMs at ${gmSome.join(", ")}` : "";
-  return [corp ? "Corporate" : "", gm].filter(Boolean).join(" + ") || "Not published";
+  const NAMES: Record<string, string> = { gm: "GMs", agm: "assistant GMs", kitchen_manager: "kitchen managers" };
+  const staff = Object.entries(NAMES).map(([role, label]) => {
+    const mine = parts.filter((p) => p.startsWith(role + ":")).map((p) => p.slice(role.length + 1));
+    return mine.includes("all") ? `all ${label}` : mine.length ? `${label} at ${mine.join(", ")}` : "";
+  });
+  return [corp ? "Corporate" : "", ...staff].filter(Boolean).join(" + ") || "Not published";
 }
 
 /** Everything the builder page needs. Corporate only. */
@@ -132,7 +134,7 @@ export async function getBuilderApp(ctx: Ctx, appId: number) {
   return {
     id: a.id as number, name: a.name as string, summary: a.summary as string, icon: a.icon as string, status: a.status as string,
     draftVersionId: (a.draft_version_id as number) ?? null, publishedVersionId: (a.published_version_id as number) ?? null,
-    audiences: audiences.map((r) => ({ role: r.role as "corporate" | "gm", locationId: (r.location_id as number) ?? null })),
+    audiences: audiences.map((r) => ({ role: r.role as Role, locationId: (r.location_id as number) ?? null })),
     versions: versions.map((v) => ({ id: v.id as number, number: v.number as number, createdAt: new Date(v.created_at).toISOString() })),
   };
 }

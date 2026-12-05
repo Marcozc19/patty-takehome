@@ -3,11 +3,15 @@
 A multi-tenant restaurant operations platform with realistic seeded data. Two personas:
 
 - **Corporate** (e.g. Priya Shah, VP of Operations, Taco Fiesta) sees every location of their brand, compares locations, and drills in.
-- **GM** (e.g. Mei Chen, General Manager, Downtown SJ) sees only their own location and acts on it (receives deliveries, replies to reviews).
+- **GM** (e.g. Mei Chen, General Manager, Downtown SJ) sees only their own location and acts on it (receives deliveries, replies to reviews). Each location also has an **assistant GM** and a **kitchen manager**: same location scope, separate roles for who gets an app and what they may change in it.
 
-Mini apps live under **Apps** in the sidebar: corporate builds them by chatting with an agent (Build an app), approves a plan, connects outside services when needed, previews (including "View as" a GM) and publishes to roles × locations. Everyone uses them from the Apps list: press **Use**, fill in the inputs the app declared, and it opens. See `docs/mini-apps-tech-design.md` and `docs/agent-harness-design.md`.
+Mini apps live under **Apps** in the sidebar: corporate builds them by chatting with an agent (Build an app), approves a plan, connects outside services when needed, previews (including "View as" a GM) and publishes to roles × locations. Everyone uses them from the Apps list: press **Use**, fill in the inputs the app declared, and it opens. See `docs/mini-apps-tech-design.md` and `docs/agent-harness-design.md`. To test with the real model, hand `docs/local-test-plan.md` to Claude Code.
 
-Testing the builder without spending tokens: `npx tsx scripts/mock-openai.ts` and set `OPENAI_BASE_URL=http://localhost:4010/v1` (it scripts a build of the competitor-research reference app in `src/miniapps/competitor-research`).
+Unreasonable requests ("build Linux") are simply rejected. When a legitimate request can't be delivered (missing data or service, needs write access, stuck), the builder hands off to the Patty team: see the internal inbox at `/team` (link at the bottom of the sidebar).
+
+Testing the builder without spending tokens: `npx tsx scripts/mock-openai.ts` and set `OPENAI_BASE_URL=http://localhost:4010/v1` (a fake model that plays the builder agent from fixtures in `scripts/mock-model/`; the real agent never sees them).
+
+No mini app is pre-installed. After `npm run db:reset` the Apps list is empty and every app is created through the builder. The agent's prompt holds the tech stack, the SDK types, the manifest format and a generic code skeleton (`src/server/agent/prompt-skeleton.md`), not example apps.
 
 ## Run it
 
@@ -20,6 +24,7 @@ npm run db:reset        # create tables + seed (~25s)
 npm run build:runtime   # mini-app runtime host (npm run build does this automatically)
 npm run dev             # or: npm run build && npm start   → http://localhost:3000
 npm run test:isolation  # proves writes can't cross locations/tenants
+npm run test:roles      # proves role rules inside a mini app are enforced by the gateway (GM can't approve their own bonus)
 ```
 
 Use the **Viewing as (demo)** dropdown at the bottom of the sidebar to switch users. It stands in for real auth.

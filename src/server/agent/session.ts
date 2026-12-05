@@ -18,6 +18,8 @@ export type Pending = {
   /** Tool outputs that must go first in the next model call (closing an abandoned card, or a paused turn). */
   closing?: ResponseInputItem[];
   pendingInput?: ResponseInputItem[];
+  /** Model turns in a row that were stopped for running too long. */
+  turnTimeouts?: number;
 };
 
 export type Session = {
@@ -59,6 +61,19 @@ export async function saveSession(s: Session) {
     pending = ${j(s.pending as never)}, turns = ${s.turns}, tokens = ${s.tokens}, build_fail_streak = ${s.buildFailStreak},
     last_error_sig = ${s.lastErrorSig}, turns_since_preview = ${s.turnsSincePreview}, updated_at = now()
     where id = ${s.id}`;
+}
+
+/**
+ * Run lock in the database (server instances don't share memory). The lock expires by itself, so a function that
+ * is killed mid-run can't leave the session stuck: the next request takes over once the old one can no longer be alive.
+ */
+export async function acquireLock(sessionId: number, ms: number): Promise<boolean> {
+  const rows = await sql`update build_sessions set locked_until = now() + ${ms} * interval '1 millisecond'
+    where id = ${sessionId} and (locked_until is null or locked_until < now()) returning id`;
+  return rows.length > 0;
+}
+export async function releaseLock(sessionId: number) {
+  await sql`update build_sessions set locked_until = null where id = ${sessionId}`;
 }
 
 export async function logEvent(sessionId: number, type: string, payload: unknown) {

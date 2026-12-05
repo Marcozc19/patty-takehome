@@ -9,6 +9,10 @@ import { manifestSchema, RESOURCES, type Manifest } from "../apps/manifest";
 import { resources } from "../apps/resources";
 import { PROVIDERS, getConnection, managedAvailable } from "../apps/connections";
 import { compileApp } from "../apps/compiler";
+import { checkQuery } from "../apps/queries";
+import { queriesEnabled } from "../apps/queries-flag";
+import { getPeriod } from "../period";
+import type { QueryDef } from "../apps/query-validate";
 import type { Session } from "./session";
 
 /**
@@ -35,9 +39,20 @@ export const TOOL_DEFS: FunctionTool[] = [
   },
   {
     type: "function", name: "update_manifest", strict: false,
-    description: "Replace the manifest after approval (e.g. new setting or input). If it adds data, collections, connections or AI, the builder must approve it again.",
+    description: "Replace the manifest after approval (e.g. new setting or input). If it adds data, collections, connections or AI, or adds or changes a stored query, the builder must approve it again.",
     parameters: { type: "object", properties: { manifest: { type: "object", description: "The full new manifest." } }, required: ["manifest"] },
   },
+  // Stored queries are switched on with APP_QUERIES=1 (see queries-flag.ts); without it the agent never hears of them.
+  ...(queriesEnabled() ? [{
+    type: "function" as const, name: "check_query", strict: false,
+    description: "Validate one stored query and try it on the builder's data. Returns the result columns and a few sample rows, or the problems to fix. Call it for every query before putting it in the manifest.",
+    parameters: { type: "object", properties: {
+      name: { type: "string", description: "snake_case name the app will call" },
+      description: { type: "string", description: "Plain words: what it returns" },
+      sql: { type: "string", description: "One SELECT over the catalog views, parameters written as :name" },
+      params: { type: "array", description: "Declared parameters", items: { type: "object", properties: { name: { type: "string" }, type: { type: "string", enum: ["text", "number", "date", "boolean", "location"] }, required: { type: "boolean" } }, required: ["name", "type"] } },
+    }, required: ["name", "description", "sql", "params"] },
+  }] : []),
   fn("list_files", "List the app's files with sizes.", {}),
   fn("read_file", "Read one of the app's files.", { path: str("e.g. App.tsx or components/Map.tsx") }),
   fn("write_file", "Create or overwrite a file with its full contents.", { path: str("e.g. App.tsx or components/Map.tsx"), content: str("Full file contents") }),
@@ -51,10 +66,10 @@ export const TOOL_DEFS: FunctionTool[] = [
     question: str("The question"),
     options: { type: "array", items: { type: "string" }, description: "2–4 short answer choices (can be empty for free text)" },
   }),
-  fn("escalate", "Hand off to the Patty team when the request can't be built as a mini app or you're stuck. The draft stays saved.", {
-    trigger: { type: "string", enum: ["out_of_scope", "missing_connection", "missing_resource", "needs_write_access", "build_failures", "repeated_error", "user_requested", "user_frustration"] },
-    summary: str("2–3 sentences: what you were building and what blocks it"),
-    needed: str("What would unblock it, e.g. 'Toast POS connection' or 'payroll resource with hourly wages'"),
+  fn("escalate", "Draft a help ticket for the Patty team when a legitimate request needs something the platform lacks, you're stuck, or the builder is frustrated and still not getting the app they want. The builder sees the ticket as a card, can add detail, and decides whether to send it. Not for unreasonable requests: refuse those yourself. The app draft stays saved.", {
+    trigger: { type: "string", enum: ["missing_connection", "missing_resource", "needs_write_access", "build_failures", "repeated_error", "user_requested", "user_frustration"] },
+    summary: str("2–3 plain sentences the builder will read and can edit: what they want and what is blocking it. No jargon, no file names."),
+    needed: str("What would unblock it, in plain words, e.g. 'Toast POS connection' or 'payroll data with hourly wages'"),
     severity: { type: "string", enum: ["low", "medium", "high"], description: "low = feature request, medium = blocked with workaround, high = blocked" },
   }),
 ];
@@ -73,7 +88,14 @@ export function widens(approved: Manifest | null, next: Manifest): boolean {
   if (!approved) return true;
   const sub = (a: string[], b: string[]) => a.every((x) => b.includes(x));
   return !sub(next.data, approved.data) || !sub(next.connections, approved.connections) || (next.ai && !approved.ai)
-    || !sub(next.collections.map((c) => c.name), approved.collections.map((c) => c.name));
+    || !sub(next.collections.map((c) => c.name), approved.collections.map((c) => c.name))
+    // Any change to who may write a collection goes back to the builder.
+    || next.collections.some((c) => JSON.stringify(c.access) !== JSON.stringify(approved.collections.find((a) => a.name === c.name)?.access))
+    // A new stored query, or different SQL or parameters under an approved name, reads data the builder hasn't seen.
+    || next.queries.some((q) => {
+      const a = (approved.queries ?? []).find((x) => x.name === q.name);
+      return !a || a.sql !== q.sql || JSON.stringify(a.params) !== JSON.stringify(q.params);
+    });
 }
 
 const clip = (v: unknown, n = 600) => { const s = JSON.stringify(v); return s.length > n ? JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "string" && x.length > 120 ? x.slice(0, 120) + "…" : x))) : v; };
@@ -95,7 +117,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
     case "list_connections": {
       const list = await Promise.all(Object.entries(PROVIDERS).map(async ([id, p]) => {
         const c = await getConnection(ctx.tenantId, id);
-        return { provider: id, label: p.label, connected: Boolean(c), mode: c?.mode ?? null, platformKeyAvailable: managedAvailable(id) };
+        return { provider: id, label: p.label, provides: p.description, connected: Boolean(c), mode: c?.mode ?? null, platformKeyAvailable: managedAvailable(id) };
       }));
       return { output: { catalog: list, note: "Only these services exist. Anything else needs an escalation (missing_connection)." } };
     }
@@ -103,6 +125,17 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
     case "update_manifest": {
       const v = validateManifest(args.manifest);
       if (!v.ok) return { output: { ok: false, errors: v.errors, hint: "Fix these and call the tool again." } };
+      // Every stored query is checked against the database before a plan that contains it can be saved.
+      if (v.manifest.queries.length) {
+        if (!queriesEnabled()) return { output: { ok: false, errors: ["Stored queries aren't available. Use the resources in \"data\" and remove \"queries\"."] } };
+        const { asOf } = await getPeriod();
+        const problems: string[] = [];
+        for (const q of v.manifest.queries) {
+          const c = await checkQuery(ctx, q as QueryDef, asOf);
+          if (!c.ok) problems.push(...c.errors.map((e) => `queries.${q.name}: ${e}`));
+        }
+        if (problems.length) return { output: { ok: false, errors: problems, hint: "Fix these queries (use check_query to try them) and call the tool again." } };
+      }
       if (name === "update_manifest" && session.approvedManifest && !widens(session.approvedManifest, v.manifest)) {
         session.manifest = v.manifest; session.approvedManifest = v.manifest; session.dirty = true;
         await emit("step", { label: "Updated the plan", tool: name, status: "ok" });
@@ -112,6 +145,15 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       session.state = "awaiting_approval";
       return { output: null, block: true };
     }
+    case "check_query": {
+      if (!queriesEnabled()) return { output: { error: "Stored queries aren't available." } };
+      const params = Array.isArray(args.params) ? args.params : [];
+      const def = { name: String(args.name ?? "query"), description: String(args.description ?? ""), sql: String(args.sql ?? ""), params } as QueryDef;
+      const { asOf } = await getPeriod();
+      const c = await checkQuery(ctx, def, asOf);
+      await emit("step", { label: c.ok ? `Checked a data query (${def.name})` : `A data query needs fixing (${def.name})`, tool: name, status: c.ok ? "ok" : "error" });
+      return { output: c.ok ? { ok: true, columns: c.columns, sampleRows: c.sampleRows.map((r) => clip(r)), rowsInTrial: c.rowCount, triedWith: c.triedWith, note: "Add it to \"queries\" in the manifest exactly as checked." } : { ok: false, errors: c.errors } };
+    }
     case "list_files":
       return { output: Object.entries(session.files).map(([p, c]) => ({ path: p, bytes: c.length })) };
     case "read_file": {
@@ -119,7 +161,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       return { output: p in session.files ? session.files[p] : { error: `No file "${p}". Files: ${Object.keys(session.files).join(", ") || "none"}` } };
     }
     case "write_file": {
-      const p = String(args.path).replace(/^\.?\//, "").replace(/^src\//, "");
+      const p = String(args.path).replace(/\\/g, "/").replace(/^\.?\//, "").replace(/^src\//, "");
       session.files = { ...session.files, [p]: String(args.content ?? "") };
       session.dirty = true;
       return { output: { ok: true, path: p, bytes: String(args.content ?? "").length } };
@@ -139,6 +181,8 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
         await emit("step", { label: `${p.label} is already connected`, tool: name, status: "ok" });
         return { output: { status: "connected" } };
       }
+      // Platform-provided capabilities have no key for the builder to enter, so there is no Connect card to show.
+      if (p.keyOwner === "platform") return { output: { status: "not_switched_on", note: `${p.label} is provided by the platform and isn't switched on yet. Keep building: the preview returns sample data with \`_mock: true\`. Tell the builder the app will use sample menus until the Patty team switches it on.` } };
       await emit("connect", { provider, label: p.label, reason: String(args.reason ?? ""), managedAvailable: managedAvailable(provider) });
       return { output: { status: "not_connected", note: "The builder now sees a Connect card. Keep building: until it's connected, platform.fetch in the preview returns sample data with `_mock: true`." } };
     }
@@ -169,7 +213,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       session.state = "clarifying";
       return { output: null, block: true };
     case "escalate":
-      return { output: { ok: true, note: "The Patty team has been looped in. Tell the builder in one or two sentences, then stop." }, stop: true };
+      return { output: { ok: true, note: "The builder now sees the ticket as a card and chooses whether to send it to the Patty team. It is not sent yet. Stop here." }, stop: true };
     default:
       return { output: { error: `Unknown tool "${name}".` } };
   }

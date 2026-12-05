@@ -14,6 +14,9 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(minHeight);
   const [error, setError] = useState<string | null>(null);
+  // The iframe is only added once the relay below is listening. If it were in the server-rendered HTML, the app could
+  // start and send its first calls before this component hydrates, and those calls would be lost (they time out).
+  const [listening, setListening] = useState(false);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
 
@@ -44,6 +47,7 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
       }
     }
     window.addEventListener("message", onMessage);
+    setListening(true);
     return () => window.removeEventListener("message", onMessage);
   }, [token, minHeight]);
 
@@ -54,7 +58,8 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
           The app reported an error: {error}
         </div>
       )}
-      <iframe
+      {!listening && <div style={{ height: minHeight }} aria-hidden />}
+      {listening && <iframe
         ref={ref}
         key={`${versionId}:${token}:${inputs ?? ""}`}
         src={`/runtime/v/${versionId}?t=${encodeURIComponent(token)}${inputs ? `&i=${encodeURIComponent(inputs)}` : ""}`}
@@ -62,7 +67,7 @@ export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }:
         title="Mini app"
         className="block w-full border-0"
         style={{ height }}
-      />
+      />}
     </div>
   );
 }

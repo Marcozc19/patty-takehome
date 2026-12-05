@@ -25,6 +25,17 @@ Leaflet.Icon.Default.mergeOptions({
   shadowUrl: "/runtime/images/marker-shadow.png",
 });
 
+// Map tiles. Outside tile servers refuse image requests that come straight from the sandboxed app frame
+// (OpenStreetMap answers "403 Access blocked"), so every map gets its tiles from the platform, which fetches and
+// caches them (src/app/runtime/tiles). Done here, in the shared runtime, so apps that were already built are fixed too.
+Leaflet.TileLayer.addInitHook(function (this: Leaflet.TileLayer) {
+  const layer = this as unknown as { _url: string; options: Leaflet.TileLayerOptions };
+  if (!/tile\.openstreetmap\.org|basemaps\.cartocdn\.com/.test(layer._url ?? "")) return;
+  layer._url = "/runtime/tiles/{z}/{x}/{y}.png";
+  layer.options.maxZoom = Math.min(layer.options.maxZoom ?? 19, 19);
+  layer.options.attribution = "© OpenStreetMap contributors";
+});
+
 const modules: Record<string, unknown> = {
   react: React,
   "react/jsx-runtime": ReactJsxRuntime,

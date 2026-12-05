@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import Link from "next/link";
 import { client as sql } from "@/db";
 import { getCtx } from "@/server/context";
 import { Nav } from "@/components/nav";
@@ -36,6 +37,8 @@ export default async function PlatformLayout({ children }: { children: React.Rea
             <div className="text-xs text-ink-3">{ctx.user.title}</div>
           </div>
           <UserSwitcher users={users.map((u) => ({ id: u.id, name: u.name, title: u.title, tenant: u.tenant }))} currentId={ctx.user.id} />
+          {/* Demo-only shortcut to the internal page where the Patty team sees builder hand-offs. */}
+          <Link href="/team" className="mt-2 block px-1 text-xs text-ink-3 underline-offset-2 hover:underline">Patty team inbox (internal)</Link>
         </div>
       </aside>
       <main className="min-w-0 px-5 py-7 md:px-10">

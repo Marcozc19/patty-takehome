@@ -25,9 +25,10 @@ export async function loadVersion(versionId: number): Promise<VersionInfo | null
   return info;
 }
 
-export async function handleRpc(rawToken: string | null, method: string, params: Record<string, unknown>) {
+export async function handleRpc(rawToken: string | null, method: string, params: Record<string, unknown>, sessionUserId: number) {
   const token = verifyAppToken(rawToken);
   if (!token) throw new GatewayError("Session expired. Reload the app.");
+  if (token.actor !== sessionUserId) throw new GatewayError("This app session belongs to a different sign-in. Reload the page.");
   let version = await loadVersion(token.versionId);
   if (version && (version.appId !== token.appId || version.tenantId !== token.tenantId)) {
     versionCache.delete(token.versionId); // stale cache (e.g. database re-seeded); re-read once

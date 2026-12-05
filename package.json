@@ -11,6 +11,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:reset": "tsx scripts/migrate-escalations.ts && drizzle-kit push --force && tsx src/db/seed.ts && tsx src/db/seed-apps.ts",
     "test:isolation": "tsx --conditions=react-server scripts/write-test.ts",
+    "test:roles": "tsx --conditions=react-server scripts/roles-test.ts",
     "build:runtime": "tsx scripts/build-runtime.ts",
     "prebuild": "tsx scripts/build-runtime.ts",
     "db:seed-apps": "tsx src/db/seed-apps.ts",

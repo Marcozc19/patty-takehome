@@ -39,6 +39,12 @@ const SOFT_BUILD_FAILS = 3;
 const SOFT_NO_PREVIEW = 8, HARD_NO_PREVIEW = 14;
 const MAX_AUTO_FIXES = 2; // preview crashed → automatic fix attempts
 
+/**
+ * Frustration, not bug reports: "the map doesn't work on my phone" is normal feedback and goes to the agent.
+ * Two of these without a working build in between hands off to the team; a passing build clears the count.
+ */
+const FRUSTRATED = /\b(this|it) (still )?(isn'?t|is not|doesn'?t|does not) work(ing)?\b(?! (on|in|when|if|for|with))|nothing works|still broken|useless|frustrat|give up|giving up|this sucks|waste of (my )?time|fed up/i;
+
 const running = new Set<number>();
 
 export async function runAgent(ctx: Ctx, appId: number, action: Action, send: Send) {
@@ -96,7 +102,7 @@ async function handle(ctx: Ctx, s: Session, action: Action, emit: Emit, send: Se
       await escalate(ctx, s, emit, { trigger: "user_requested", severity: "medium" });
       return;
     }
-    if (/not working|doesn'?t work|still broken|still wrong|useless|frustrat|give up|this sucks|waste of time/i.test(text)) {
+    if (FRUSTRATED.test(text)) {
       p.frustration = (p.frustration ?? 0) + 1;
       if (p.frustration >= 2) {
         if (p.waiting) await answerWaiting(s, { cancelled: true });
@@ -119,7 +125,7 @@ async function handle(ctx: Ctx, s: Session, action: Action, emit: Emit, send: Se
       }
       input.push({ role: "user", content: text });
     }
-    if ((p.frustration ?? 0) === 1 && /not working|doesn'?t work|still broken|still wrong|useless|frustrat|give up|this sucks|waste of time/i.test(text)) {
+    if ((p.frustration ?? 0) === 1 && FRUSTRATED.test(text)) {
       input.push({ role: "developer", content: "The builder sounds frustrated. Say plainly what isn't working, then use ask_user to offer a smaller version or a different approach." });
     }
   } else if (action.kind === "approve_plan") {
@@ -174,6 +180,11 @@ type Intake = { fit: "fits" | "missing_connection" | "missing_resource" | "needs
 
 async function intake(ctx: Ctx, s: Session, text: string, emit: Emit): Promise<{ proceed: boolean; note: string }> {
   s.state = "intake";
+  // A follow-up after a declined request ("sure, build that instead") only makes sense with what was offered.
+  const [last] = await sql`select payload from agent_events where session_id = ${s.id} and type = 'intake_result' order by seq desc limit 1`;
+  const lp = last?.payload as (Intake & { request?: string }) | undefined;
+  const prior = lp && lp.fit === "not_a_mini_app" ? { request: lp.request ?? s.userRequest, reason: lp.reason, alternative: lp.smaller_alternative } : null;
+  const context = prior ? ` Context: the builder first asked for "${prior.request.slice(0, 300)}", which was declined (${prior.reason}). We offered instead: "${prior.alternative}". Their next message replies to that offer; if they accept, plan the offered tool.` : "";
   let r: Intake;
   try {
     r = await fastJson<Intake>({
@@ -186,7 +197,7 @@ Classify the request:
 - needs_write_access: needs writes to core data or server/scheduled code.
 - not_a_mini_app: not a tool for this platform, or far too large (e.g. "build an operating system", "a full POS").
 reason: one sentence. smaller_alternative: one sentence describing a mini app that could be built instead (empty if fits).`,
-      input: text,
+      input: prior ? `Earlier request (declined): ${prior.request}\nWhy: ${prior.reason}\nSmaller alternative we offered: ${prior.alternative || "none"}\n\nThe builder now replies: ${text}\n\nIf the reply accepts the alternative or describes a smaller tool, classify THAT tool, not the earlier request.` : text,
       schema: {
         type: "object", additionalProperties: false,
         required: ["fit", "needs_connections", "needs_resources", "reason", "smaller_alternative"],
@@ -200,10 +211,10 @@ reason: one sentence. smaller_alternative: one sentence describing a mini app th
     });
   } catch (e) {
     console.warn("[agent] intake classifier failed, proceeding", e);
-    return { proceed: true, note: "Intake check unavailable; judge scope yourself." };
+    return { proceed: true, note: "Intake check unavailable; judge scope yourself." + context };
   }
-  await logEvent(s.id, "intake_result", r);
-  if (r.fit === "fits") { s.state = "clarifying"; return { proceed: true, note: "Intake: fits the mini-app contract." }; }
+  await logEvent(s.id, "intake_result", { ...r, request: text });
+  if (r.fit === "fits") { s.state = "clarifying"; return { proceed: true, note: "Intake: fits the mini-app contract." + context }; }
 
   if (r.fit === "not_a_mini_app") {
     await emit("intake", { fit: r.fit, reason: r.reason, alternative: r.smaller_alternative });
@@ -220,7 +231,7 @@ reason: one sentence. smaller_alternative: one sentence describing a mini app th
   s.state = "clarifying";
   return {
     proceed: true,
-    note: `Intake check: ${r.fit}. ${r.reason} The Patty team has been notified about the missing piece. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that the team was notified.`,
+    note: `Intake check: ${r.fit}. ${r.reason} The Patty team has been notified about the missing piece. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that the team was notified.` + context,
   };
 }
 
@@ -343,7 +354,7 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
 
 
 function trackBuild(s: Session, r: { buildOk?: boolean; buildError?: string }) {
-  if (r.buildOk) { s.buildFailStreak = 0; s.lastErrorSig = null; s.turnsSincePreview = 0; return; }
+  if (r.buildOk) { s.buildFailStreak = 0; s.lastErrorSig = null; s.turnsSincePreview = 0; s.pending.frustration = 0; return; }
   s.buildFailStreak++;
   const sig = (r.buildError ?? "").split("\n")[0].replace(/\d+/g, "#").slice(0, 160);
   const [count, prev] = splitSig(s.lastErrorSig);
@@ -418,7 +429,19 @@ async function writeEscalation(ctx: Ctx, s: Session, o: EscalationOpts & { probl
     values (${ctx.tenantId}, ${ctx.tenant.name}, ${ctx.user.id}, ${ctx.user.email}, ${ctx.role}, ${s.appId}, ${app?.draft_version_id ?? null}, ${s.id},
       ${o.trigger}, ${o.severity}, ${s.userRequest}, ${o.problemSummary}, ${lastErr ? String((lastErr.payload as { detail?: string }).detail ?? "") : null},
       ${o.needed ? j(o.needed as never) : null}, ${s.turns}, ${s.tokens}) returning id`;
+  notifyTeam(`[${o.severity}] ${ctx.tenant.name} (${ctx.user.email}) needs help in the app builder: ${o.trigger}. ${o.problemSummary}`);
   return row.id as number;
+}
+
+/**
+ * Push the hand-off to wherever the team already looks (Slack / Teams incoming webhook), in addition to the inbox at /team.
+ * Fire-and-forget: a failed alert never blocks the builder; the escalations row is the source of truth.
+ */
+function notifyTeam(text: string) {
+  const url = process.env.ESCALATION_WEBHOOK_URL;
+  if (!url) return;
+  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 1500) }), signal: AbortSignal.timeout(5000) })
+    .catch((e) => console.warn("[agent] escalation webhook failed", (e as Error).message));
 }
 
 export { latestSession };

@@ -269,7 +269,7 @@ export const appSettings = pgTable("app_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** Builder chat transcript (Anthropic message format). */
+/** Legacy builder transcript table from the first prototype. Unused: the harness logs to build_sessions + agent_events. */
 export const appMessages = pgTable("app_messages", {
   id: serial("id").primaryKey(),
   tenantId: integer("tenant_id").notNull().references(() => tenants.id),

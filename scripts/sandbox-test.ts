@@ -16,7 +16,7 @@ const sql = postgres(process.env.DATABASE_URL!, { max: 1, prepare: false });
     console.log("cleaned"); return sql.end();
   }
   const files = { "App.tsx": readFileSync("scripts/probe-app/App.tsx", "utf8") };
-  const built = await compileApp(files);
+  const built = await compileApp(files, { lint: false }); // the probe attempts the blocked calls on purpose
   if (!built.ok) { console.error(built.errors); process.exit(1); }
   const manifest = { name: "Sandbox probe", icon: "ShieldAlert", type: "report", summary: "Security test", about: { uses: [], youChoose: [], youGet: [] },
     roles: { corporate: "-", gm: "-" }, data: ["reviews"], collections: [{ name: "notes", description: "x", schema: { type: "object", required: ["text"], properties: { text: { type: "string" } }, additionalProperties: false } }],

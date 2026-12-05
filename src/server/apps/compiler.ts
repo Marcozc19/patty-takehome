@@ -27,13 +27,14 @@ export type CompileResult =
 
 const MAX_FILES = 20, MAX_BYTES = 200_000;
 
-export async function compileApp(files: Record<string, string>, opts: { typecheck?: boolean } = {}): Promise<CompileResult> {
+export async function compileApp(files: Record<string, string>, opts: { typecheck?: boolean; /** false only for the sandbox probe, which must attempt the blocked calls */ lint?: boolean } = {}): Promise<CompileResult> {
   const errors: string[] = [];
   const names = Object.keys(files);
   if (!names.includes("App.tsx")) errors.push("Missing App.tsx (must `export default` the root component).");
   if (names.length > MAX_FILES) errors.push(`Too many files (${names.length} > ${MAX_FILES}).`);
   if (Object.values(files).reduce((s, c) => s + c.length, 0) > MAX_BYTES) errors.push("App source exceeds 200 KB.");
   for (const n of names) if (!/^[\w-]+(\/[\w-]+)*\.(tsx|ts)$/.test(n)) errors.push(`Invalid file name "${n}" (use e.g. components/Map.tsx).`);
+  if (opts.lint !== false) errors.push(...lint(files));
   if (errors.length) return { ok: false, errors };
 
   // Build inside the project so bare imports resolve to the platform's node_modules for typechecking.
@@ -55,6 +56,14 @@ export async function compileApp(files: Record<string, string>, opts: { typechec
         b.onResolve({ filter: /^[^./]/ }, (args) => {
           if (allowed.has(args.path)) return { path: args.path, namespace: "rt" };
           return { errors: [{ text: `Import "${args.path}" is not available in mini apps. Allowed: ${[...ALLOWED_PACKAGES].join(", ")}, @/components/ui/<shadcn component>.` }] };
+        });
+        // Relative imports must stay inside the app's own files: no reaching into the platform's source or the server's disk.
+        b.onResolve({ filter: /^[./]/ }, (args) => {
+          if (args.namespace === "rt" || args.kind === "entry-point") return undefined;
+          const target = path.resolve(args.resolveDir, args.path);
+          if (path.isAbsolute(args.path) || !(target + path.sep).startsWith(dir + path.sep))
+            return { errors: [{ text: `Import "${args.path}" points outside the app. Import only your own files (e.g. "./components/Map") or the allowed packages.` }] };
+          return undefined;
         });
         b.onLoad({ filter: /.*/, namespace: "rt" }, (args) => ({
           contents: `module.exports = window.__modules[${JSON.stringify(args.path)}];`, loader: "js",
@@ -86,6 +95,30 @@ export async function compileApp(files: Record<string, string>, opts: { typechec
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Early, readable feedback for the agent when generated code reaches for things the sandbox blocks anyway.
+ * This is not the security boundary (the iframe sandbox, CSP and the gateway are); it stops broken apps before preview.
+ */
+const BANNED: [RegExp, string][] = [
+  [/(?<![.\w$])fetch\s*\(/, "fetch() is blocked in mini apps. Use platform.fetch(connection, req) or platform.data.query()."],
+  [/\b(XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/, "Direct network access is blocked in mini apps. Use the platform SDK."],
+  [/\bwindow\s*\.\s*(parent|top|opener|open)\b|\bparent\s*\.\s*postMessage\b/, "Don't reach outside the app frame (window.parent / window.top / window.open). Use the platform SDK."],
+  [/\b(localStorage|sessionStorage|indexedDB)\b|\bdocument\s*\.\s*cookie\b/, "Browser storage and cookies aren't available. Save data with platform.store(collection)."],
+  [/(?<![.\w$])eval\s*\(|\bnew\s+Function\b|\bimport\s*\(/, "eval, new Function and dynamic import() aren't allowed."],
+  [/\blocation\s*\.\s*(href|assign|replace)\b|\b(window|document)\s*\.\s*location\s*=/, "Apps can't navigate the page. Link to outside sites as plain text instead."],
+];
+function lint(files: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const [name, src] of Object.entries(files)) {
+    const lines = src.split("\n");
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return; // comments
+      for (const [re, msg] of BANNED) if (re.test(line)) out.push(`${name}:${i + 1}: ${msg}`);
+    });
+  }
+  return out.slice(0, 15);
 }
 
 function fmtLoc(dir: string, loc?: { file: string; line: number; lineText?: string }) {

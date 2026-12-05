@@ -9,7 +9,7 @@ type SettingView = SettingDef & { value: unknown };
  * Same source as the builder's plan card, so what corporate approved is exactly what users see.
  */
 export function AppAbout({ manifest, settings, role, dataThrough }: {
-  manifest: Manifest; settings: SettingView[]; role: "corporate" | "gm"; dataThrough: string;
+  manifest: Manifest; settings: SettingView[]; role: "corporate" | "gm" | "agm" | "kitchen_manager"; dataThrough: string;
 }) {
   const cols = [
     { title: "Uses", items: manifest.about.uses },
@@ -32,7 +32,7 @@ export function AppAbout({ manifest, settings, role, dataThrough }: {
         <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 border-t border-rule-soft px-5 py-3 text-[12.5px] text-ink-2">
           {settings.length > 0 && (
             <span>
-              <span className="text-ink-3">{role === "gm" ? "Rules set by corporate: " : "Current settings: "}</span>
+              <span className="text-ink-3">{role !== "corporate" ? "Rules set by corporate: " : "Current settings: "}</span>
               {settings.map((s, i) => (
                 <span key={s.key}>{i > 0 && ", "}{s.label.toLowerCase()} <span className="font-medium text-foreground">{fmt(s)}</span></span>
               ))}

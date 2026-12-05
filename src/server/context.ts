@@ -3,7 +3,10 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { client as sql } from "@/db";
 
-export type Role = "corporate" | "gm";
+/** corporate sees every location of the brand; the three location roles see only their own location. */
+export type Role = "corporate" | "gm" | "agm" | "kitchen_manager";
+export const LOCATION_ROLES = ["gm", "agm", "kitchen_manager"] as const;
+export const ROLE_LABEL: Record<Role, string> = { corporate: "Corporate", gm: "General managers", agm: "Assistant GMs", kitchen_manager: "Kitchen managers" };
 
 export type Ctx = {
   user: { id: number; name: string; title: string; email: string; role: Role };
@@ -42,7 +45,7 @@ export async function ctxForUser(userId: number): Promise<Ctx | null> {
   const locations = await sql`
     select id, name, address, city, lat, lng from locations
     where tenant_id = ${tenant.id}
-      ${user.role === "gm" ? sql`and id = ${user.location_id}` : sql``}
+      ${user.role !== "corporate" ? sql`and id = ${user.location_id}` : sql``}
     order by id`;
   return {
     user: { id: user.id, name: user.name, title: user.title, email: user.email, role: user.role },

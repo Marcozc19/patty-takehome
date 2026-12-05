@@ -2,7 +2,7 @@ import {
   pgTable, serial, integer, text, timestamp, date, doublePrecision, boolean, jsonb, pgEnum, index, numeric,
 } from "drizzle-orm/pg-core";
 
-export const roleEnum = pgEnum("role", ["corporate", "gm"]);
+export const roleEnum = pgEnum("role", ["corporate", "gm", "agm", "kitchen_manager"]);
 export const poStatusEnum = pgEnum("po_status", ["draft", "ordered", "received"]);
 export const reviewSourceEnum = pgEnum("review_source", ["google", "yelp", "internal"]);
 export const channelEnum = pgEnum("channel", ["dine_in", "takeout", "doordash", "ubereats"]);

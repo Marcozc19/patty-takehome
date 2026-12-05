@@ -62,7 +62,9 @@ export async function previewTokenAction(appId: number, versionId: number, viewA
   return mintAppToken(ctx, { id: appId, version: { id: versionId } }, { viewAsUserId, preview: true });
 }
 
-export type Audience = { corporate: boolean; gm: "none" | "all" | number[] };
+type LocationRole = "gm" | "agm" | "kitchen_manager";
+/** `gm` = which locations' staff get the app; `roles` = which location roles (default: general managers only). */
+export type Audience = { corporate: boolean; gm: "none" | "all" | number[]; roles?: LocationRole[] };
 
 /** Publish: move the published pointer to the current draft, set who sees it, notify them. */
 export async function publishAction(appId: number, audience: Audience): Promise<ActionResult> {
@@ -80,6 +82,8 @@ export async function publishAction(appId: number, audience: Audience): Promise<
     if (!conn) return { ok: false, error: `Connect ${PROVIDERS[c]?.label ?? c} before publishing. Until then the app only has sample data.` };
   }
   const gmLocs: (number | null)[] = audience.gm === "all" ? [null] : audience.gm === "none" ? [] : audience.gm.filter((id) => ctx.locationIds.includes(id));
+  const locRoles = (audience.roles ?? ["gm"]).filter((r): r is LocationRole => r === "gm" || r === "agm" || r === "kitchen_manager");
+  if (gmLocs.length > 0 && locRoles.length === 0) return { ok: false, error: "Pick which location roles get the app." };
   if (!audience.corporate && gmLocs.length === 0) return { ok: false, error: "Pick at least one group of people." };
 
   await sql.begin(async (tx) => {
@@ -88,10 +92,10 @@ export async function publishAction(appId: number, audience: Audience): Promise<
       where id = ${appId}`;
     await tx`delete from app_audiences where app_id = ${appId}`;
     if (audience.corporate) await tx`insert into app_audiences (tenant_id, app_id, role, location_id) values (${ctx.tenantId}, ${appId}, 'corporate', null)`;
-    for (const l of gmLocs) await tx`insert into app_audiences (tenant_id, app_id, role, location_id) values (${ctx.tenantId}, ${appId}, 'gm', ${l})`;
+    for (const role of locRoles) for (const l of gmLocs) await tx`insert into app_audiences (tenant_id, app_id, role, location_id) values (${ctx.tenantId}, ${appId}, ${role}, ${l})`;
     const users = await tx`select id from users where tenant_id = ${ctx.tenantId} and id <> ${ctx.user.id} and (
       (${audience.corporate} and role = 'corporate') or
-      (role = 'gm' and ${gmLocs.length > 0} and (${gmLocs.includes(null)} or location_id in ${tx(gmLocs.filter((x): x is number => x !== null).concat([-1]))})))`;
+      (role::text in ${tx(locRoles.length ? locRoles : ["-"])} and ${gmLocs.length > 0} and (${gmLocs.includes(null)} or location_id in ${tx(gmLocs.filter((x): x is number => x !== null).concat([-1]))})))`;
     await tx`delete from app_notifications where app_id = ${appId} and kind = 'app_published' and seen_at is null`;
     for (const u of users) await tx`insert into app_notifications (tenant_id, user_id, app_id, kind, body) values (${ctx.tenantId}, ${u.id}, ${appId}, 'app_published', ${m.summary})`;
   });
@@ -142,6 +146,6 @@ export async function requestToolAction(formData: FormData) {
   const title = String(formData.get("title") ?? "").trim().slice(0, 120);
   const body = String(formData.get("body") ?? "").trim().slice(0, 2000);
   if (!title) redirect("/apps/request");
-  await sql`insert into app_requests (tenant_id, user_id, location_id, title, body) values (${ctx.tenantId}, ${ctx.user.id}, ${ctx.role === "gm" ? ctx.locationIds[0] : null}, ${title}, ${body})`;
+  await sql`insert into app_requests (tenant_id, user_id, location_id, title, body) values (${ctx.tenantId}, ${ctx.user.id}, ${ctx.role !== "corporate" ? ctx.locationIds[0] : null}, ${title}, ${body})`;
   redirect("/apps/request?sent=1");
 }

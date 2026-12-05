@@ -73,7 +73,9 @@ export function widens(approved: Manifest | null, next: Manifest): boolean {
   if (!approved) return true;
   const sub = (a: string[], b: string[]) => a.every((x) => b.includes(x));
   return !sub(next.data, approved.data) || !sub(next.connections, approved.connections) || (next.ai && !approved.ai)
-    || !sub(next.collections.map((c) => c.name), approved.collections.map((c) => c.name));
+    || !sub(next.collections.map((c) => c.name), approved.collections.map((c) => c.name))
+    // Any change to who may write a collection goes back to the builder.
+    || next.collections.some((c) => JSON.stringify(c.access) !== JSON.stringify(approved.collections.find((a) => a.name === c.name)?.access));
 }
 
 const clip = (v: unknown, n = 600) => { const s = JSON.stringify(v); return s.length > n ? JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "string" && x.length > 120 ? x.slice(0, 120) + "…" : x))) : v; };

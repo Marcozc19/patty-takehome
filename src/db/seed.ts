@@ -455,6 +455,19 @@ async function main() {
     join dp using (tenant_id, location_id, d)
     join fc using (tenant_id, location_id, d)`;
 
+  // Assistant GMs and kitchen managers: same location scope as the GM, but separate roles for app audiences and
+  // write rules. Added last (fixed names, no random draws) so existing user ids and generated data stay the same.
+  const STAFF = [["Nadia Brooks", "Luis Romero"], ["Tom Becker", "Ana Flores"], ["Priyanka Rao", "Joe Marino"], ["Ethan Cole", "Rosa Diaz"],
+    ["Zoe Carter", "Hiro Tanaka"], ["Miles Grant", "Lena Fischer"], ["Ruth Okafor", "Diego Santos"]];
+  const allLocs = await sql`select l.id, l.tenant_id, l.name, t.slug from locations l join tenants t on t.id = l.tenant_id order by l.id`;
+  for (const [i, l] of allLocs.entries()) {
+    const [agm, km] = STAFF[i % STAFF.length];
+    const at = "@" + String(l.slug).replace("-", "") + ".com", tag = String(l.name).toLowerCase().replace(/\s+/g, "");
+    await sql`insert into users (tenant_id, name, email, title, role, location_id) values
+      (${l.tenant_id}, ${agm}, ${"agm." + tag + at}, ${"Assistant GM, " + l.name}, 'agm', ${l.id}),
+      (${l.tenant_id}, ${km}, ${"kitchen." + tag + at}, ${"Kitchen Manager, " + l.name}, 'kitchen_manager', ${l.id})`;
+  }
+
   console.timeEnd("seed");
   await sql.end();
 }

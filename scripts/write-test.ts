@@ -4,7 +4,7 @@ import { markReceived } from "../src/server/data/purchases";
 import { replyToReview } from "../src/server/data/reviews";
 async function ctxFor(id: number) {
   const [u] = await sql`select * from users where id = ${id}`;
-  const locs = await sql`select * from locations where tenant_id = ${u.tenant_id} ${u.role === "gm" ? sql`and id = ${u.location_id}` : sql``}`;
+  const locs = await sql`select * from locations where tenant_id = ${u.tenant_id} ${u.role !== "corporate" ? sql`and id = ${u.location_id}` : sql``}`;
   return { user: { id: u.id }, tenantId: u.tenant_id, role: u.role, locationIds: locs.map((l) => l.id), locations: [] } as any;
 }
 const attempt = async (label: string, fn: () => Promise<unknown>) => {

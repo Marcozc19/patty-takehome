@@ -12,6 +12,20 @@ const INPUT_KIND: Record<string, string> = {
   text: "text", textarea: "text", number: "number", boolean: "yes/no", select: "choice", month: "month", date: "date", location: "location",
 };
 
+/** Who can change saved records, in plain words (the gateway enforces exactly this). */
+function describeAccess(a: Manifest["collections"][number]["access"] | undefined): string {
+  if (!a) return "everyone who can see it can add and edit"; // plans saved before write rules existed
+  const one = (label: string, r: { insert: boolean; update: string; remove: string }) => {
+    const can = [r.insert ? "add" : "", r.update === "all" ? "edit any" : r.update === "own" ? "edit their own" : "", r.remove === "all" ? "delete any" : r.remove === "own" ? "delete their own" : ""].filter(Boolean);
+    return `${label} ${can.length ? can.join(", ") : "read only"}`;
+  };
+  const parts = [one("corporate:", a.corporate), one("GMs:", a.gm)];
+  if (a.agm) parts.push(one("assistant GMs:", a.agm));
+  if (a.kitchen_manager) parts.push(one("kitchen managers:", a.kitchen_manager));
+  const locked = Object.entries(a.restrictedFields).map(([f, r]) => `only ${r.roles.join(" / ")} can set "${f}"`);
+  return [...parts, ...locked].join("; ");
+}
+
 /** The plan card: the manifest in plain language. Same source as the About card users see. */
 export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove, onRevise }: {
   manifest: Manifest; status: string; revision?: boolean; reply?: string | null; busy?: boolean;
@@ -26,11 +40,15 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
       <ul className="space-y-0.5">{m.inputs.map((i) => <li key={i.key}>{i.label} <span className="text-ink-3">({INPUT_KIND[i.type]}{i.required ? "" : ", optional"}{i.type === "location" && i.allowCustomCoordinates ? ", or latitude/longitude" : ""})</span></li>)}</ul>
     ) : "Nothing. It opens straight to results."],
     ["Reads", ["Locations", ...m.data.map((d) => RESOURCE_LABEL[d])].join(", ")],
-    ["Saves", m.collections.length ? m.collections.map((c) => c.description || c.name).join("; ") : "Nothing"],
+    ["Saves", m.collections.length ? (
+      <ul className="space-y-0.5">{m.collections.map((c) => <li key={c.name}>{c.description || c.name} <span className="text-ink-3">({describeAccess(c.access)})</span></li>)}</ul>
+    ) : "Nothing"],
     ["Outside services", [...m.connections.map((c) => PROVIDER_LABEL[c]), ...(m.ai ? ["AI text (for summaries and comparisons)"] : [])].join(", ") || "None"],
     ["Rules you set", m.settings.length ? m.settings.map((s) => s.label).join(", ") : "None"],
     ["Corporate", m.roles.corporate],
     ["GMs", m.roles.gm],
+    ...(m.roles.agm ? [["Assistant GMs", m.roles.agm] as [string, React.ReactNode]] : []),
+    ...(m.roles.kitchen_manager ? [["Kitchen managers", m.roles.kitchen_manager] as [string, React.ReactNode]] : []),
   ];
   return (
     <div className="rounded-lg border border-border bg-card">

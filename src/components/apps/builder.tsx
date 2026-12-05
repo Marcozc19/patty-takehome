@@ -25,7 +25,7 @@ import { InputForm, type Loc } from "./input-form";
 
 type AppInfo = {
   id: number; name: string; summary: string; icon: string; status: string; draftVersionId: number | null; publishedVersionId: number | null;
-  audiences: { role: "corporate" | "gm"; locationId: number | null }[]; versions: { id: number; number: number; createdAt: string }[];
+  audiences: { role: "corporate" | "gm" | "agm" | "kitchen_manager"; locationId: number | null }[]; versions: { id: number; number: number; createdAt: string }[];
 };
 type Conn = { provider: string; label: string; connected: boolean; last4: string | null; managedAvailable: boolean };
 type U = { id: number; name: string; title: string; role: string };
@@ -330,18 +330,23 @@ function SettingsForm({ appId, manifest, values, onSaved }: { appId: number; man
   );
 }
 
+type LocRole = "gm" | "agm" | "kitchen_manager";
+const LOC_ROLES: { id: LocRole; label: string }[] = [{ id: "gm", label: "General managers" }, { id: "agm", label: "Assistant GMs" }, { id: "kitchen_manager", label: "Kitchen managers" }];
+
 function PublishDialog({ open, onOpenChange, app, locations, needs, onDone }: {
   open: boolean; onOpenChange: (o: boolean) => void; app: AppInfo; locations: Loc[]; needs: string[]; onDone: () => void;
 }) {
-  const initialGm = app.audiences.some((a) => a.role === "gm" && a.locationId === null) ? "all" : app.audiences.some((a) => a.role === "gm") ? "some" : app.status === "published" ? "none" : "all";
+  const staff = app.audiences.filter((a) => a.role !== "corporate");
+  const initialGm = staff.some((a) => a.locationId === null) ? "all" : staff.length ? "some" : app.status === "published" ? "none" : "all";
+  const [roles, setRoles] = useState<LocRole[]>(() => { const r = LOC_ROLES.map((x) => x.id).filter((id) => staff.some((a) => a.role === id)); return r.length ? r : ["gm"]; });
   const [corporate, setCorporate] = useState(app.status === "published" ? app.audiences.some((a) => a.role === "corporate") : true);
   const [gm, setGm] = useState<"none" | "all" | "some">(initialGm);
-  const [locs, setLocs] = useState<number[]>(app.audiences.filter((a) => a.role === "gm" && a.locationId).map((a) => a.locationId!));
+  const [locs, setLocs] = useState<number[]>([...new Set(staff.filter((a) => a.locationId).map((a) => a.locationId!))]);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const publish = () => start(async () => {
     setError(null);
-    const audience: Audience = { corporate, gm: gm === "some" ? locs : gm };
+    const audience: Audience = { corporate, gm: gm === "some" ? locs : gm, roles };
     const r = await publishAction(app.id, audience);
     if (r.ok) onDone(); else setError(r.error);
   });
@@ -355,12 +360,17 @@ function PublishDialog({ open, onOpenChange, app, locations, needs, onDone }: {
         <div className="flex flex-col gap-4 py-1 text-[13.5px]">
           <label className="flex items-center gap-2.5"><Checkbox checked={corporate} onCheckedChange={(c) => setCorporate(Boolean(c))} /> Corporate team</label>
           <div>
-            <p className="mb-2 font-medium">General managers</p>
+            <p className="mb-2 font-medium">Location teams</p>
+            <div className="mb-3 flex flex-wrap gap-x-5 gap-y-2">
+              {LOC_ROLES.map((r) => (
+                <label key={r.id} className="flex items-center gap-2"><Checkbox checked={roles.includes(r.id)} disabled={gm === "none"} onCheckedChange={(c) => setRoles(c ? [...roles, r.id] : roles.filter((x) => x !== r.id))} /> {r.label}</label>
+              ))}
+            </div>
             <div className="flex flex-col gap-2">
               {(["all", "some", "none"] as const).map((k) => (
                 <label key={k} className="flex items-center gap-2.5">
                   <input type="radio" name="gm" checked={gm === k} onChange={() => setGm(k)} className="accent-[var(--brand)]" />
-                  {k === "all" ? "All locations" : k === "some" ? "Only some locations" : "No GMs"}
+                  {k === "all" ? "All locations" : k === "some" ? "Only some locations" : "No location teams"}
                 </label>
               ))}
             </div>

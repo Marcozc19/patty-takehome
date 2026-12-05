@@ -2,7 +2,7 @@ import "server-only";
 import Ajv, { type ValidateFunction } from "ajv";
 import { client as sql } from "@/db";
 import type { Ctx } from "../context";
-import type { Manifest } from "./manifest";
+import type { Manifest, CollectionAccess } from "./manifest";
 import { GatewayError } from "./resources";
 
 /**
@@ -39,6 +39,24 @@ const shape = (r: Record<string, unknown>) => ({
   createdAt: new Date(r.created_at as string).toISOString(), updatedAt: new Date(r.updated_at as string).toISOString(),
 });
 
+const ROLE_NAME = { corporate: "corporate", gm: "general managers", agm: "assistant GMs", kitchen_manager: "kitchen managers" } as const;
+
+/** The approved write rule for this user's role on this collection (assistant GM / kitchen manager fall back to the GM rule). */
+function accessFor(s: Scope, collection: string) {
+  const def = s.manifest.collections.find((c) => c.name === collection);
+  if (!def) throw new GatewayError(`Collection "${collection}" is not declared in this app's plan.`);
+  const access: CollectionAccess = def.access;
+  const role = s.ctx.role;
+  const rule = role === "corporate" ? access.corporate : access[role] ?? access.gm;
+  const mayEdit = (field: string) => !access.restrictedFields[field] || access.restrictedFields[field].roles.includes(role);
+  return { rule, access, mayEdit };
+}
+
+function requireWrite(s: Scope, level: "none" | "own" | "all", record: { created_by: number }, verb: string) {
+  if (level === "none") throw new GatewayError(`In this app, ${ROLE_NAME[s.ctx.role]} can't ${verb} these records.`);
+  if (level === "own" && record.created_by !== s.ctx.user.id) throw new GatewayError(`You can only ${verb} records you created.`);
+}
+
 async function visibleRecord({ ctx, appId }: Scope, collection: string, id: number) {
   const [r] = await sql`
     select * from app_records where id = ${id} and tenant_id = ${ctx.tenantId} and app_id = ${appId} and collection = ${collection}
@@ -63,10 +81,21 @@ export const store = {
 
   async insert(s: Scope, p: { collection: string; data: unknown; locationId?: number | null }) {
     const v = validator(s.versionKey, s.manifest, p.collection);
+    const { rule, access, mayEdit } = accessFor(s, p.collection);
+    if (!rule.insert) throw new GatewayError(`In this app, ${ROLE_NAME[s.ctx.role]} can't add these records.`);
+    if (p.data && typeof p.data === "object" && !Array.isArray(p.data)) {
+      // Fields this role may not set are forced to their approved starting value (or dropped), whatever the app sent.
+      const data = { ...(p.data as Record<string, unknown>) };
+      for (const [field, r] of Object.entries(access.restrictedFields)) {
+        if (mayEdit(field)) continue;
+        if (r.insertValue !== undefined) data[field] = r.insertValue; else delete data[field];
+      }
+      p = { ...p, data };
+    }
     check(v, p.data);
     if (JSON.stringify(p.data).length > MAX_RECORD_BYTES) throw new GatewayError("Record too large (max 20 KB).");
     let locationId: number | null;
-    if (s.ctx.role === "gm") locationId = s.ctx.locationIds[0];
+    if (s.ctx.role !== "corporate") locationId = s.ctx.locationIds[0];
     else if (p.locationId === null || p.locationId === undefined) locationId = null;
     else if (s.ctx.locationIds.includes(Number(p.locationId))) locationId = Number(p.locationId);
     else throw new GatewayError(`Location ${p.locationId} is not available to this user.`);
@@ -82,6 +111,12 @@ export const store = {
   async update(s: Scope, p: { collection: string; id: number; patch: Record<string, unknown> }) {
     const v = validator(s.versionKey, s.manifest, p.collection);
     const r = await visibleRecord(s, p.collection, Number(p.id));
+    const { rule, mayEdit } = accessFor(s, p.collection);
+    requireWrite(s, rule.update, r as never, "change");
+    for (const [field, value] of Object.entries(p.patch ?? {})) {
+      if (!mayEdit(field) && JSON.stringify(value) !== JSON.stringify((r.data as Record<string, unknown>)[field]))
+        throw new GatewayError(`In this app, ${ROLE_NAME[s.ctx.role]} can't change "${field}".`);
+    }
     const next = { ...(r.data as object), ...p.patch };
     check(v, next);
     const [u] = await sql`
@@ -93,6 +128,7 @@ export const store = {
   async remove(s: Scope, p: { collection: string; id: number }) {
     validator(s.versionKey, s.manifest, p.collection);
     const r = await visibleRecord(s, p.collection, Number(p.id));
+    requireWrite(s, accessFor(s, p.collection).rule.remove, r as never, "delete");
     await sql`delete from app_records where id = ${r.id}`;
     return null;
   },

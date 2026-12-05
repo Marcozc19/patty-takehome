@@ -43,11 +43,40 @@ const inputSchema = z.object({
   allowCustomCoordinates: z.boolean().default(false), // location: also allow typing latitude/longitude
 });
 
+/**
+ * Who may write to a collection. Enforced by the gateway on every insert/update/remove, so a generated app
+ * (or someone replaying its token) can't do more than the approved plan says.
+ *  - insert: may this role add records?
+ *  - update / remove: "none" | "own" (records this user created) | "all" (any record the role can see)
+ *  - restrictedFields: fields only the listed roles may set or change (e.g. status → corporate). When another
+ *    role inserts, the field is forced to `insertValue` (or left out).
+ * Reads are not configurable here: they always follow platform visibility (location roles: own location + brand-level).
+ */
+export const ROLES = ["corporate", "gm", "agm", "kitchen_manager"] as const;
+const writeRule = (update: "none" | "own" | "all") => z.object({
+  insert: z.boolean().default(true),
+  update: z.enum(["none", "own", "all"]).default(update),
+  remove: z.enum(["none", "own", "all"]).default(update),
+});
+const accessSchema = z.object({
+  corporate: writeRule("all").prefault({}),
+  gm: writeRule("own").prefault({}),
+  /** Assistant GMs and kitchen managers follow the GM rule unless given their own. */
+  agm: writeRule("own").optional(),
+  kitchen_manager: writeRule("own").optional(),
+  restrictedFields: z.record(z.string(), z.object({
+    roles: z.array(z.enum(ROLES)).min(1),
+    insertValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+  })).default({}),
+});
+export type CollectionAccess = z.infer<typeof accessSchema>;
+
 const collectionSchema = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_]*$/),
   description: z.string(),
   /** JSON Schema (draft-07 subset) validated on every insert/update. */
   schema: z.record(z.string(), z.unknown()),
+  access: accessSchema.prefault({}),
 });
 
 export const manifestSchema = z.object({
@@ -60,7 +89,7 @@ export const manifestSchema = z.object({
     youChoose: z.array(z.string()).max(5), // "A month (defaults to last full month)"
     youGet: z.array(z.string()).max(5),
   }),
-  roles: z.object({ corporate: z.string(), gm: z.string() }), // what each role sees/does
+  roles: z.object({ corporate: z.string(), gm: z.string(), agm: z.string().optional(), kitchen_manager: z.string().optional() }), // what each role sees/does (agm / kitchen_manager default to the gm text)
   data: z.array(z.enum(RESOURCES)).default([]),
   collections: z.array(collectionSchema).default([]),
   settings: z.array(settingSchema).default([]),

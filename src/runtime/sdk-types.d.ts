@@ -8,12 +8,13 @@
  */
 declare module "@platform/sdk" {
   // ── Context (available synchronously) ──────────────────────────────────
-  export type Role = "corporate" | "gm";
+  /** "corporate" sees every location. "gm", "agm" (assistant GM) and "kitchen_manager" work at one location and see only that one. */
+  export type Role = "corporate" | "gm" | "agm" | "kitchen_manager";
   export interface Location { id: number; name: string; address: string; city: string; lat: number; lng: number }
   export interface User { id: number; name: string; title: string; role: Role; locationId: number | null }
   export interface PlatformContext {
     user: User;
-    /** Locations this user can see. GM → exactly one. Corporate → all of the brand's locations. */
+    /** Locations this user can see. GM / assistant GM / kitchen manager → exactly one. Corporate → all of the brand's locations. */
     locations: Location[];
     tenant: { name: string; cuisine: string };
     /** Latest date with sales data (data is loaded nightly). Use as "today" for date math. */

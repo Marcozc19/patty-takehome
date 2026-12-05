@@ -50,7 +50,7 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
     ) : "Nothing"],
     ["Outside services", [...m.connections.map((c) => PROVIDER_LABEL[c]), ...(m.ai ? ["AI text (for summaries and comparisons)"] : [])].join(", ") || "None"],
     ...((m.aiOutputs ?? []).length ? [["AI answers", (
-      <ul className="space-y-0.5">{m.aiOutputs.map((o) => <li key={o.name}>{o.description} <span className="text-ink-3">(always the same sections: {Object.keys((o.schema as { properties?: object }).properties ?? {}).map(humanize).join(", ")})</span></li>)}</ul>
+      <ul key="ai" className="space-y-0.5">{m.aiOutputs.map((o) => <li key={o.name}>{o.description} <span className="text-ink-3">(always the same sections: {Object.keys((o.schema as { properties?: object }).properties ?? {}).map(humanize).join(", ")})</span></li>)}</ul>
     )] as [string, React.ReactNode]] : []),
     ["Rules you set", m.settings.length ? m.settings.map((s) => s.label).join(", ") : "None"],
     ["Corporate", m.roles.corporate],

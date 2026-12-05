@@ -180,11 +180,6 @@ type Intake = { fit: "fits" | "missing_connection" | "missing_resource" | "needs
 
 async function intake(ctx: Ctx, s: Session, text: string, emit: Emit): Promise<{ proceed: boolean; note: string }> {
   s.state = "intake";
-  // A follow-up after a declined request ("sure, build that instead") only makes sense with what was offered.
-  const [last] = await sql`select payload from agent_events where session_id = ${s.id} and type = 'intake_result' order by seq desc limit 1`;
-  const lp = last?.payload as (Intake & { request?: string }) | undefined;
-  const prior = lp && lp.fit === "not_a_mini_app" ? { request: lp.request ?? s.userRequest, reason: lp.reason, alternative: lp.smaller_alternative } : null;
-  const context = prior ? ` Context: the builder first asked for "${prior.request.slice(0, 300)}", which was declined (${prior.reason}). We offered instead: "${prior.alternative}". Their next message replies to that offer; if they accept, plan the offered tool.` : "";
   let r: Intake;
   try {
     r = await fastJson<Intake>({
@@ -195,9 +190,9 @@ Classify the request:
 - missing_connection: needs an outside service not in the list (put it in needs_connections). A partial version may still be buildable.
 - missing_resource: needs platform data not in the resources (put it in needs_resources).
 - needs_write_access: needs writes to core data or server/scheduled code.
-- not_a_mini_app: not a tool for this platform, or far too large (e.g. "build an operating system", "a full POS").
-reason: one sentence. smaller_alternative: one sentence describing a mini app that could be built instead (empty if fits).`,
-      input: prior ? `Earlier request (declined): ${prior.request}\nWhy: ${prior.reason}\nSmaller alternative we offered: ${prior.alternative || "none"}\n\nThe builder now replies: ${text}\n\nIf the reply accepts the alternative or describes a smaller tool, classify THAT tool, not the earlier request.` : text,
+- not_a_mini_app: an unreasonable request that gets rejected outright: not a restaurant tool at all, or far too large to be one small tool (e.g. "build a version of Linux", "build a full POS", "write my essay"). Use this only when the request is clearly off; a real restaurant tool that is merely missing a service or data is one of the classes above.
+reason: one plain sentence addressed to the requester. smaller_alternative: one sentence describing a mini app that could be built instead (empty if fits).`,
+      input: text,
       schema: {
         type: "object", additionalProperties: false,
         required: ["fit", "needs_connections", "needs_resources", "reason", "smaller_alternative"],
@@ -211,16 +206,18 @@ reason: one sentence. smaller_alternative: one sentence describing a mini app th
     });
   } catch (e) {
     console.warn("[agent] intake classifier failed, proceeding", e);
-    return { proceed: true, note: "Intake check unavailable; judge scope yourself." + context };
+    return { proceed: true, note: "Intake check unavailable; judge scope yourself." };
   }
   await logEvent(s.id, "intake_result", { ...r, request: text });
-  if (r.fit === "fits") { s.state = "clarifying"; return { proceed: true, note: "Intake: fits the mini-app contract." + context }; }
+  if (r.fit === "fits") { s.state = "clarifying"; return { proceed: true, note: "Intake: fits the mini-app contract." }; }
 
   if (r.fit === "not_a_mini_app") {
-    await emit("intake", { fit: r.fit, reason: r.reason, alternative: r.smaller_alternative });
-    await emit("assistant_text", { text: `That's bigger than what a mini app can do here. ${r.reason}${r.smaller_alternative ? `\n\nI could build this instead: ${r.smaller_alternative} Want me to?` : ""}` });
-    await writeEscalation(ctx, s, { trigger: "out_of_scope", severity: "low", problemSummary: `Request declined at intake: ${r.reason}`, needed: { alternative: r.smaller_alternative } });
+    // Unreasonable asks ("build Linux") are simply turned down: no plan, no agent run, no hand-off to the Patty team.
+    // The decision stays in the session log (intake_result) for audit. The next message starts a fresh intake.
+    await emit("intake", { fit: r.fit, reason: r.reason });
+    await emit("assistant_text", { text: `I can't build that. ${r.reason}\n\nThis builder makes small tools for running your restaurants, such as calculators, trackers, reports and maps built on your sales, reviews, menu, purchasing and labor data. Tell me about one of those and I'll get started.` });
     s.state = "intake";
+    s.userRequest = ""; // the rejected text is not this app's request
     return { proceed: false, note: "" };
   }
   // Partly buildable: log the gap for the Patty team, then build what's possible.
@@ -231,7 +228,7 @@ reason: one sentence. smaller_alternative: one sentence describing a mini app th
   s.state = "clarifying";
   return {
     proceed: true,
-    note: `Intake check: ${r.fit}. ${r.reason} The Patty team has been notified about the missing piece. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that the team was notified.` + context,
+    note: `Intake check: ${r.fit}. ${r.reason} The Patty team has been notified about the missing piece. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that the team was notified.`,
   };
 }
 

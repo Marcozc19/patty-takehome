@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 export const dynamic = "force-dynamic";
 
 const TRIGGER: Record<string, string> = {
-  out_of_scope: "Not a mini app", missing_connection: "Needs a service we don't offer", missing_resource: "Needs data we don't expose",
+  missing_connection: "Needs a service we don't offer", missing_resource: "Needs data we don't expose",
   needs_write_access: "Needs to write core data or run server code", build_failures: "Builder couldn't get it working", repeated_error: "Same build error repeating",
   no_preview_progress: "No working preview", user_frustration: "Builder is frustrated", budget_exceeded: "Session budget used up",
   idle_after_error: "Builder left after an error", user_requested: "Builder asked for a person",

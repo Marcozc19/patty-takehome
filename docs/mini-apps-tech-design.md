@@ -83,13 +83,13 @@ App Gateway: verify token → ctxForUser(sub) → check manifest scopes → exec
 
 ## 7. Agent harness (next)
 - OpenAI Responses API with function calling (`gpt-6.2-sol` by default, `OPENAI_AGENT_MODEL`), streamed to the chat over SSE. Quick calls (intake, escalation notes, `platform.ai`) use `gpt-6-luna` (`OPENAI_FAST_MODEL`).
-- Loop: scope check → clarify (at most 2) → `propose_plan` (manifest, which becomes the plan card) → approval → build tools (`get_schema`, `write_file`, `read_file`, `build`, `request_connection`, `escalate`) → up to 5 fix attempts → escalate.
+- Loop: scope check (unreasonable requests are rejected here) → clarify (as many questions as needed) → `propose_plan` (manifest, which becomes the plan card) → approval → build tools (`get_schema`, `write_file`, `read_file`, `build`, `request_connection`, `escalate`) → up to 5 fix attempts → escalate.
 - Context: SDK types, resource schemas, allowed components, design rules, the reference app (`src/miniapps/gm-bonus`).
-- Guardrails: token budgets; out-of-scope requests stopped at the scope check; `escalations` table plus a notification.
+- Guardrails: token budgets; unreasonable requests rejected at the scope check; `escalations` table, team inbox and webhook for legitimate requests that are blocked.
 
 ## Escalation (as built)
 - Every hand-off is a row in `escalations` and shows up in the **Patty team inbox** at `/team` (internal page, all customers, sorted by severity, with the request, what blocked it, what would unblock it, session cost, and status buttons). `ESCALATION_WEBHOOK_URL` also posts each one to Slack/Teams.
-- The intake check keeps context: after a declined request ("build Linux"), a reply like "sure, build that instead" is classified as the offered alternative.
+- Unreasonable requests ("build Linux") are not escalations: intake rejects them with a clear message and nothing goes to the team. The inbox is for legitimate requests that need a missing service or data, need write access, or got stuck.
 - Frustration hand-off needs two clearly frustrated messages with no working build in between; ordinary bug reports go to the agent.
 
 ## Verified (Dec 5)

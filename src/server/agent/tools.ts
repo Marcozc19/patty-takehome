@@ -51,8 +51,8 @@ export const TOOL_DEFS: FunctionTool[] = [
     question: str("The question"),
     options: { type: "array", items: { type: "string" }, description: "2–4 short answer choices (can be empty for free text)" },
   }),
-  fn("escalate", "Hand off to the Patty team when the request can't be built as a mini app or you're stuck. The draft stays saved.", {
-    trigger: { type: "string", enum: ["out_of_scope", "missing_connection", "missing_resource", "needs_write_access", "build_failures", "repeated_error", "user_requested", "user_frustration"] },
+  fn("escalate", "Hand off to the Patty team when a legitimate request needs something the platform lacks, or you're stuck. Not for unreasonable requests: refuse those yourself. The draft stays saved.", {
+    trigger: { type: "string", enum: ["missing_connection", "missing_resource", "needs_write_access", "build_failures", "repeated_error", "user_requested", "user_frustration"] },
     summary: str("2–3 sentences: what you were building and what blocks it"),
     needed: str("What would unblock it, e.g. 'Toast POS connection' or 'payroll resource with hourly wages'"),
     severity: { type: "string", enum: ["low", "medium", "high"], description: "low = feature request, medium = blocked with workaround, high = blocked" },

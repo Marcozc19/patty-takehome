@@ -32,7 +32,7 @@ const expect = async (label: string, want: "ALLOWED" | "REJECTED", fn: () => Pro
 
   let id = 0;
   await expect("GM submits a payout marked approved (stored as pending)", "ALLOWED", async () => {
-    const r = (await store.insert(gm, { collection: "payouts", data: payout })) as { id: number; status: string; approvedBy?: string };
+    const r = (await store.insert(gm, { collection: "payouts", data: payout })) as unknown as { id: number; status: string; approvedBy?: string };
     id = r.id;
     if (r.status !== "pending" || r.approvedBy) throw new Error("restricted fields were not reset: " + JSON.stringify(r));
     return { status: r.status };

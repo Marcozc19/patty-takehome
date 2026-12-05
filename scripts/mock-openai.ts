@@ -42,7 +42,7 @@ function respond(res: http.ServerResponse, body: Record<string, unknown>) {
   const fmt = (body.text as { format?: { name?: string } } | undefined)?.format?.name;
   if (fmt) {
     const out = fmt === "intake"
-      ? (/linux|operating system/i.test(String(body.input).split("The builder now replies:").pop()!) ? { fit: "not_a_mini_app", needs_connections: [], needs_resources: [], reason: "An operating system isn't a restaurant tool.", smaller_alternative: "A dashboard of your locations' daily sales." } : { fit: "fits", needs_connections: [], needs_resources: [], reason: "Fits.", smaller_alternative: "" })
+      ? (/linux|operating system/i.test(String(body.input)) ? { fit: "not_a_mini_app", needs_connections: [], needs_resources: [], reason: "An operating system isn't a restaurant tool.", smaller_alternative: "A dashboard of your locations' daily sales." } : { fit: "fits", needs_connections: [], needs_resources: [], reason: "Fits.", smaller_alternative: "" })
       : { problem_summary: "Mock escalation summary.", severity: "medium", needed_kind: "engineering", needed_detail: "Look at the log." };
     const r = { id: id("resp"), object: "response", created_at: Date.now() / 1000, status: "completed", model: body.model, output: [msg(JSON.stringify(out))], output_text: JSON.stringify(out), usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 } };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(r));

@@ -7,7 +7,7 @@ A multi-tenant restaurant operations platform with realistic seeded data. Two pe
 
 Mini apps live under **Apps** in the sidebar: corporate builds them by chatting with an agent (Build an app), approves a plan, connects outside services when needed, previews (including "View as" a GM) and publishes to roles × locations. Everyone uses them from the Apps list: press **Use**, fill in the inputs the app declared, and it opens. See `docs/mini-apps-tech-design.md` and `docs/agent-harness-design.md`.
 
-When the builder can't deliver (too big, missing data or service, stuck), it hands off to the Patty team: see the internal inbox at `/team` (link at the bottom of the sidebar).
+Unreasonable requests ("build Linux") are simply rejected. When a legitimate request can't be delivered (missing data or service, needs write access, stuck), the builder hands off to the Patty team: see the internal inbox at `/team` (link at the bottom of the sidebar).
 
 Testing the builder without spending tokens: `npx tsx scripts/mock-openai.ts` and set `OPENAI_BASE_URL=http://localhost:4010/v1` (it scripts a build of the competitor-research reference app in `src/miniapps/competitor-research`).
 

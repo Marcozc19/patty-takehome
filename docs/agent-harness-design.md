@@ -42,7 +42,7 @@ Each question raised in the kickoff, with the short answer and where the detail 
 | How do roles and sharing work? | Corporate users build. Publishing picks an audience of roles (corporate, GM, assistant GM, kitchen manager) × locations, and the app shows up for those users. Inside an app, write rules per role are in the manifest and enforced by the gateway. | Build, deploy, runtime and access |
 | How does the whole thing work architecturally? | Builder UI → agent harness → compiler; published apps run in an iframe whose only exit is the gateway, which routes to platform data, app records, the secrets proxy and AI. | Architecture |
 | What is the user experience? | The builder chats, approves a short plan, watches a live preview, connects keys from cards in the chat, then publishes. Operators just open the app from the sidebar. | `mini-apps-ux-design.md`; Walkthroughs |
-| If someone asks for something huge ("build Linux") or gets stuck, how do we know to get involved? | The intake check catches oversized asks before any code is written; during the build, stuck signals trigger a smaller-version offer, then a row in `escalations`, which the Patty team sees in its inbox (`/team`) and, if configured, in Slack via webhook. | Scope control and human escalation |
+| If someone asks for something huge ("build Linux") or gets stuck, how do we know to get involved? | Unreasonable asks ("build Linux") are simply rejected at intake with a clear message: no plan, no agent run, no hand-off. For legitimate requests, during the build, stuck signals trigger a smaller-version offer, then a row in `escalations`, which the Patty team sees in its inbox (`/team`) and, if configured, in Slack via webhook. | Scope control and human escalation |
 | Does the platform exist separately from the builder? | Yes. The restaurant platform (menu, recipes, purchases, reviews, locations, seeded data) is its own app; the builder is one area in it, and mini apps run inside it. | Overview and goals |
 
 ## Architecture
@@ -88,8 +88,8 @@ The harness is a server-side tool-use loop on the OpenAI Responses API, streamed
 
 **Loop**
 
-1. **Intake** — a cheap classifier call scores the request (see Scope control). In-scope requests continue; out-of-scope ones get a smaller alternative or an escalation offer.
-2. **Clarify** — at most 2 questions, as tap chips.
+1. **Intake** — a cheap classifier call scores the request (see Scope control). In-scope requests continue. Unreasonable ones are rejected outright. Legitimate ones that need something missing are built as far as possible and the gap is escalated.
+2. **Clarify** — the agent asks every question whose answer would change what gets built (no cap), one at a time, as tap chips where possible. It does not ask what the data or the request already answers.
 3. **Plan** — the agent reads the platform schema and connection catalog, then calls `propose_plan` with a draft manifest. That renders as the plan card (what it does, data it reads, data it stores, outside services, who sees it). The builder approves or edits before code is written.
 4. **Build** — the agent writes files and manifest entries through tools, never free-form.
 5. **Check** — `build` runs; failures go back to the agent with the errors. Up to 5 fix attempts.
@@ -195,7 +195,7 @@ As built — see `mini-apps-tech-design.md` §1 and §6: immutable `app_versions
 
 ## Scope control and human escalation
 
-The harness catches oversized requests at intake and watches for stuck sessions during the build. When either happens it first offers a smaller version, then hands off to the Patty team with full context. The user is never left with a silent failure.
+The harness rejects unreasonable requests at intake, and for legitimate ones it flags missing pieces and watches for stuck sessions during the build. When a legitimate request is blocked it first offers a smaller version, then hands off to the Patty team with full context. The user is never left with a silent failure.
 
 **1. Intake scope check**
 
@@ -205,7 +205,7 @@ The harness catches oversized requests at intake and watches for stuck sessions 
 | Needs a connection not in the catalog | "Pull our Toast POS data" | Build what's possible in mock mode + escalate for the connection |
 | Needs data not in any resource | "Use our payroll history" | Escalate for a new resource |
 | Needs writes to core data or server code | "Auto-place purchase orders nightly" | Offer a read-only version + escalate |
-| Not a mini app | "Build a version of Linux" | Decline and suggest what a mini app could do instead |
+| Not a mini app | "Build a version of Linux" | Rejected outright with a plain message. Not an escalation: nothing for the Patty team to follow up. Kept only in the session log |
 
 **2. Stuck signals during the build**
 
@@ -323,5 +323,6 @@ Code: `src/server/agent/` (controller, tools, prompt, session), SSE endpoint `sr
 - **Inputs layer** (new, per Marco): the manifest declares `inputs` (text, textarea, number, boolean, select, month, date, location). The run page shows them as the "Use" form; the server validates them (a picked location must be the user's own; its coordinates come from the platform) and passes them to the app as `platform.inputs`.
 - **Keys**: only `OPENAI_API_KEY` is needed to run. Google Places is requested from the builder through the Connect card when an app needs it; drafts get sample data until then. Publishing is blocked until required connections exist.
 - **Roles and write rules** (Dec 5): location roles `gm`, `agm`, `kitchen_manager`; per-collection `access` in the manifest, enforced in `store.ts`; publish dialog picks roles × locations.
-- **Team inbox** (Dec 5): `/team` plus optional `ESCALATION_WEBHOOK_URL`. Intake keeps the declined request as context for the next reply.
+- **Team inbox** (Dec 5): `/team` plus optional `ESCALATION_WEBHOOK_URL`, for legitimate requests that are blocked or stuck. Unreasonable requests are rejected at intake and never reach it.
+- **Clarifying** (Dec 5, per Marco): no cap on questions before the plan.
 - **Not built yet**: idle-after-error detection (needs a background job), the "same request rephrased 3 times" classifier, version rollback UI. `define_collection` is folded into the manifest (`propose_plan` / `update_manifest`). `CLAUDE.md` and `mini-apps-ux-design.md` referenced above are not in this repo.

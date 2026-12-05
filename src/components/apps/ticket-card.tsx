@@ -11,13 +11,15 @@ import { Label } from "@/components/ui/label";
 /**
  * Help ticket card. When the builder is stuck or frustrated, the agent fills in a ticket for the Patty team and shows
  * it here. The builder only confirms one thing, in their own words: what they want. What's blocking it is the agent's
- * note, which goes to the team with the ticket (the builder isn't asked to diagnose it). Nothing reaches the team
- * before they press Send.
+ * note, shown read-only as "What's missing"; it goes to the team with the ticket (the builder isn't asked to diagnose
+ * it). Nothing reaches the team before they press Send.
  */
 export function TicketCard({ appId, ticket: t }: {
   appId: number;
-  ticket: { id: number; status?: string; message?: string; wants?: string };
+  ticket: { id: number; status?: string; message?: string; wants?: string; blocker?: string; needed?: string; neededList?: string[] };
 }) {
+  // What the platform lacks, as the agent recorded it: one item per line when it came as a list.
+  const missing = t.neededList?.length ? t.neededList : t.needed ? [t.needed] : [];
   const router = useRouter();
   // Cards saved before tickets needed consent have no status: those were sent straight to the team.
   const [status, setStatus] = useState(t.status ?? "sent");
@@ -52,6 +54,13 @@ export function TicketCard({ appId, ticket: t }: {
       </div>
       <div className="flex flex-col gap-3 px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
         {t.message && draft && <p className="text-ink-2">{t.message} Check that this says what you want, add any detail, and send it when you&apos;re ready. Nothing is sent until you do.</p>}
+        {status !== "dismissed" && (t.blocker || missing.length > 0) && (
+          <div>
+            <p className="mb-1 text-xs text-ink-3">What&apos;s missing</p>
+            {t.blocker && <p>{t.blocker}</p>}
+            {missing.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-5 text-ink-2">{missing.map((m) => <li key={m}>{m}</li>)}</ul>}
+          </div>
+        )}
         {draft ? (
           <div>
             <Label htmlFor={`t-wants-${t.id}`} className="mb-1.5 text-xs text-ink-3">What you want</Label>

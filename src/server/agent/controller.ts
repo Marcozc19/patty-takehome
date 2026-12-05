@@ -193,41 +193,50 @@ async function answerWaiting(s: Session, output: unknown) {
 
 
 // ── Intake classifier ────────────────────────────────────────────────────
-type Intake = { fit: "fits" | "missing_connection" | "missing_resource" | "needs_write_access" | "not_a_mini_app"; needs_connections: string[]; needs_resources: string[]; reason: string; smaller_alternative: string };
+type Intake = { fit: "fits" | "missing_connection" | "missing_resource" | "needs_write_access" | "not_a_mini_app"; needs_connections: string[]; needs_resources: string[]; reason: string; smaller_alternative: string;
+  /** The missing piece is the heart of the request: nothing that answers it can be built until the platform has it. */
+  blocked: boolean };
 
-async function intake(ctx: Ctx, s: Session, text: string, emit: Emit): Promise<{ proceed: boolean; note: string }> {
-  s.state = "intake";
-  let r: Intake;
-  try {
-    r = await fastJson<Intake>({
-      name: "intake",
-      system: `You screen requests for a restaurant platform's mini-app builder. A mini app is a small React tool (one screen) that can: read the organization's platform data (read-only resources: ${RESOURCES.join(", ")}${queriesEnabled() ? `; and when those are not enough, its own read-only queries (joins and groupings by any column, e.g. by hour of day, by item, by employee) over these tables:\n${catalogGuide()}\n` : ""}), store its own records (simple collections), call these outside services through a proxy: ${Object.entries(PROVIDERS).map(([id, p]) => `${id} (${p.description})`).join("; ")}, and call an AI text model. It cannot: write to core platform data (orders, menus, purchase orders, schedules, payroll), run server code or scheduled/background jobs, call services not in the list (e.g. Toast POS, Yelp API, payroll systems), send emails/SMS, or be a large system.
+/** The intake check itself: one model call, no side effects. */
+export function classifyRequest(text: string): Promise<Intake> {
+  return fastJson<Intake>({
+    name: "intake",
+    system: `You screen requests for a restaurant platform's mini-app builder. A mini app is a small React tool (one screen) that can: read the organization's platform data (read-only resources: ${RESOURCES.join(", ")}${queriesEnabled() ? `; and when those are not enough, its own read-only queries (joins and groupings by any column, e.g. by hour of day, by item, by employee) over these tables:\n${catalogGuide()}\n` : ""}), store its own records (simple collections), call these outside services through a proxy: ${Object.entries(PROVIDERS).map(([id, p]) => `${id} (${p.description})`).join("; ")}, and call an AI text model. It cannot: write to core platform data (orders, menus, purchase orders, schedules, payroll), run server code or scheduled/background jobs, call services not in the list (e.g. Toast POS, Yelp API, payroll systems), send emails/SMS, or be a large system.
 Classify the request:
 - fits: can be built with the above.
 - missing_connection: needs an outside service that is NOT in the list above (put it in needs_connections). A service in the list is never missing, even if it isn't connected yet or needs another listed service: the builder connects those during the build, so that request fits. A partial version may still be buildable.
 - missing_resource: needs platform data ${queriesEnabled() ? "that is in neither the resources nor any column of the tables above (a different grouping or join of data that IS there fits)" : "not in the resources"} (put it in needs_resources).
 - needs_write_access: needs writes to core data or server/scheduled code.
 - not_a_mini_app: an unreasonable request that gets rejected outright: not a restaurant tool at all, or far too large to be one small tool (e.g. "build a version of Linux", "build a full POS", "write my essay"). Use this only when the request is clearly off; a real restaurant tool that is merely missing a service or data is one of the classes above.
-reason: one plain sentence addressed to the requester. smaller_alternative: one sentence describing a mini app that could be built instead (empty if fits).`,
-      input: text,
-      schema: {
-        type: "object", additionalProperties: false,
-        required: ["fit", "needs_connections", "needs_resources", "reason", "smaller_alternative"],
-        properties: {
-          fit: { type: "string", enum: ["fits", "missing_connection", "missing_resource", "needs_write_access", "not_a_mini_app"] },
-          needs_connections: { type: "array", items: { type: "string" } },
-          needs_resources: { type: "array", items: { type: "string" } },
-          reason: { type: "string" }, smaller_alternative: { type: "string" },
-        },
+reason: one plain sentence addressed to the requester, naming what is missing. smaller_alternative: one sentence describing a mini app that could be built instead (empty if fits).
+blocked: for the three "missing"/"needs" classes, is the missing piece the heart of the request? true when what the person asked to see or do depends on it, so that without it the app could not answer their question from the platform's own data (e.g. an inventory checker when the platform has no stock counts; a tool whose whole purpose is to change core data). Having people type the missing data in by hand does not count as building it. false when the main thing they asked for works without it and only a side feature is left out (e.g. a review dashboard that would also send a text message). Always false for fits and not_a_mini_app.`,
+    input: text,
+    schema: {
+      type: "object", additionalProperties: false,
+      required: ["fit", "needs_connections", "needs_resources", "reason", "smaller_alternative", "blocked"],
+      properties: {
+        fit: { type: "string", enum: ["fits", "missing_connection", "missing_resource", "needs_write_access", "not_a_mini_app"] },
+        needs_connections: { type: "array", items: { type: "string" } },
+        needs_resources: { type: "array", items: { type: "string" } },
+        reason: { type: "string" }, smaller_alternative: { type: "string" },
+        blocked: { type: "boolean" },
       },
-    });
+    },
+  });
+}
+
+async function intake(ctx: Ctx, s: Session, text: string, emit: Emit): Promise<{ proceed: boolean; note: string }> {
+  s.state = "intake";
+  let r: Intake;
+  try {
+    r = await classifyRequest(text);
   } catch (e) {
     console.warn("[agent] intake classifier failed, proceeding", e);
     return { proceed: true, note: "Intake check unavailable; judge scope yourself." };
   }
   // Guard against a false alarm: if everything it calls "missing" is in fact in our catalog, the request fits.
   if (r.fit === "missing_connection" && r.needs_connections.length && r.needs_connections.every(inCatalog)) {
-    r = { ...r, fit: "fits", needs_connections: [], smaller_alternative: "" };
+    r = { ...r, fit: "fits", needs_connections: [], smaller_alternative: "", blocked: false };
   }
   await logEvent(s.id, "intake_result", { ...r, request: text });
   if (r.fit === "fits") { s.state = "clarifying"; return { proceed: true, note: "Intake: fits the mini-app contract." }; }
@@ -241,21 +250,31 @@ reason: one plain sentence addressed to the requester. smaller_alternative: one 
     s.userRequest = ""; // the rejected text is not this app's request
     return { proceed: false, note: "" };
   }
-  // Partly buildable: show the builder a ticket about the gap (sent to the Patty team only if they choose), then build what's possible.
+  // Something is missing: show the builder a ticket about the gap (sent to the Patty team only if they choose).
+  // If the gap is the heart of the request, stop there; otherwise build what's possible.
   const trigger = r.fit === "needs_write_access" ? "needs_write_access" : r.fit;
   const needed = r.fit === "missing_connection" ? { connections: r.needs_connections } : r.fit === "missing_resource" ? { resources: r.needs_resources } : { write_access: true };
   const severity = r.fit === "needs_write_access" ? "medium" : "low";
+  const missing = r.fit === "missing_connection" ? r.needs_connections : r.fit === "missing_resource" ? r.needs_resources : ["A way to change core platform data or run scheduled work"];
   await supersedeDrafts(s.id);
   const id = await writeEscalation(ctx, s, { trigger, severity, problemSummary: r.reason, needed }, "draft");
   await emit("escalation", {
     id, trigger, severity, status: "draft", wants: text, blocker: r.reason,
-    needed: r.fit === "missing_connection" ? r.needs_connections.join(", ") : r.fit === "missing_resource" ? r.needs_resources.join(", ") : "A way to change core platform data or run scheduled work",
-    message: "Part of this needs something the platform doesn't offer yet, so I've written up a ticket asking the Patty team for it. I'll build what's possible in the meantime.",
+    needed: missing.join(", "), neededList: missing,
+    message: r.blocked
+      ? "I can't build this yet: it depends on something the platform doesn't have. I've written up a ticket asking the Patty team for it."
+      : "Part of this needs something the platform doesn't offer yet, so I've written up a ticket asking the Patty team for it. I'll build what's possible in the meantime.",
   });
+  if (r.blocked) {
+    // No plan, no questions, no agent run. The next message starts a fresh intake, so they can ask for something else.
+    await emit("assistant_text", { text: `I've stopped here, because without that this app can't do what you asked. Send the ticket above if you want the Patty team to add it.${r.smaller_alternative ? `\n\nIf a smaller version would still help, tell me and I'll build it: ${r.smaller_alternative}` : ""}` });
+    s.state = "intake";
+    return { proceed: false, note: "" };
+  }
   s.state = "clarifying";
   return {
     proceed: true,
-    note: `Intake check: ${r.fit}. ${r.reason} The builder now sees a help ticket about the missing piece and chooses whether to send it to the Patty team; it has not been sent. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that they can send the ticket above to ask the team for it.`,
+    note: `Intake check: ${r.fit}. ${r.reason} The builder now sees a help ticket about the missing piece and chooses whether to send it to the Patty team; it has not been sent. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}). Before your first question or plan, tell the builder in one or two plain sentences what is left out and what you will build instead, and that they can send the ticket above to ask the team for it.`,
   };
 }
 

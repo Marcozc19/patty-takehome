@@ -9,7 +9,9 @@ Mini apps live under **Apps** in the sidebar: corporate builds them by chatting 
 
 Unreasonable requests ("build Linux") are simply rejected. When a legitimate request can't be delivered (missing data or service, needs write access, stuck), the builder hands off to the Patty team: see the internal inbox at `/team` (link at the bottom of the sidebar).
 
-Testing the builder without spending tokens: `npx tsx scripts/mock-openai.ts` and set `OPENAI_BASE_URL=http://localhost:4010/v1` (it scripts a build of the competitor-research reference app in `src/miniapps/competitor-research`).
+Testing the builder without spending tokens: `npx tsx scripts/mock-openai.ts` and set `OPENAI_BASE_URL=http://localhost:4010/v1` (a fake model that plays the builder agent from fixtures in `scripts/mock-model/`; the real agent never sees them).
+
+No mini app is pre-installed. After `npm run db:reset` the Apps list is empty and every app is created through the builder. The agent's prompt holds the tech stack, the SDK types, the manifest format and a generic code skeleton (`src/server/agent/prompt-skeleton.md`), not example apps.
 
 ## Run it
 

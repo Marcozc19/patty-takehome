@@ -1,33 +1,20 @@
 import "server-only";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ALLOWED_PACKAGES, uiModules } from "../apps/compiler";
 
 /**
  * The builder agent's system prompt. Pins the package contract, the SDK types, the manifest format,
- * the allowed components, design rules and the reference app. Stable text (good for prompt caching).
+ * the allowed components, design rules and a generic code skeleton (prompt-skeleton.md). It contains no pre-written app:
+ * every app is the agent's own work. Stable text (good for prompt caching).
  */
 const ROOT = process.env.PLATFORM_ROOT ?? process.cwd();
 let cached: string | null = null;
 
-function readDir(dir: string): Record<string, string> {
-  const files: Record<string, string> = {};
-  const walk = (d: string) => {
-    for (const f of readdirSync(d)) {
-      const p = path.join(d, f);
-      if (statSync(p).isDirectory()) walk(p);
-      else files[path.relative(dir, p)] = readFileSync(p, "utf8");
-    }
-  };
-  walk(dir);
-  return files;
-}
-
 export function systemPrompt(): string {
   if (cached) return cached;
   const sdk = readFileSync(path.join(ROOT, "src/runtime/sdk-types.d.ts"), "utf8");
-  const ref = readDir(path.join(ROOT, "src/miniapps/gm-bonus"));
-  const refText = Object.entries(ref).map(([n, c]) => `--- ${n} ---\n${c}`).join("\n\n");
+  const skeleton = readFileSync(path.join(ROOT, "src/server/agent/prompt-skeleton.md"), "utf8");
   const ui = uiModules().join(", ");
 
   cached = `You are the app builder inside Patty, a restaurant operations platform. Corporate team members (non-technical) describe a small tool in plain language; you turn it into a working "mini app" that runs inside the platform for their general managers (GMs) and corporate staff.
@@ -82,7 +69,7 @@ export function systemPrompt(): string {
 - Platform data is read-only and already scoped to the signed-in user (a GM only ever gets their own location). Don't filter by tenant yourself.
 - Money is in dollars. Dates are "YYYY-MM-DD". Use \`platform.context.dataThrough\` as "today".
 - App-owned data goes in declared collections (platform.store / useCollection). Writes are validated against the collection schema.
-- Who may write is decided in the manifest ("access"), and the platform enforces it on the server. Hiding a button is NOT a permission. Whenever roles differ (someone submits, someone else approves; only corporate edits rules), set it there: e.g. payouts → "gm": { "insert": true, "update": "none", "remove": "none" } and "restrictedFields": { "status": { "roles": ["corporate"], "insertValue": "pending" }, "approvedBy": { "roles": ["corporate"] } }. A blocked write rejects with a plain message: catch it and show it.
+- Who may write is decided in the manifest ("access"), and the platform enforces it on the server. Hiding a button is NOT a permission. Whenever roles differ (someone submits, someone else approves; only corporate edits rules), set it there: e.g. for a collection staff submit to and corporate signs off → "gm": { "insert": true, "update": "none", "remove": "none" } and "restrictedFields": { "status": { "roles": ["corporate"], "insertValue": "pending" } }. A blocked write rejects with a plain message: catch it and show it.
 - Before updating a record someone else created, check createdById === platform.context.user.id (location roles can only change their own records by default); otherwise insert a new one.
 - AI answers have a fixed shape, decided now, not at run time. For every structured AI result, declare an entry in "aiOutputs" and call platform.ai.complete({ prompt, output: "<name>" }); the platform forces the model to match the schema, validates it, and returns it as \`data\` with every field present. Never ask for JSON in the prompt and never parse text yourself. Plain platform.ai.complete({ prompt }) is only for a single free-text answer.
   - aiOutputs schema rules: top level type "object"; only the keys type, properties, items, enum, description (no minLength/maxItems/pattern: write limits in each "description", which the model reads); types object, array, string, number, integer, boolean; every property is always returned.
@@ -94,15 +81,13 @@ export function systemPrompt(): string {
 - Nearby search: platform.fetch("google_places", { path: "/v1/places:searchNearby", method: "POST", body: { includedTypes: ["restaurant"], maxResultCount: 20, locationRestriction: { circle: { center: { latitude, longitude }, radius: meters (≤50000) } } }, fieldMask: "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.priceLevel,places.primaryTypeDisplayName,places.types" })
   → { status, data: { places: [{ id, displayName: { text }, formattedAddress, location: { latitude, longitude }, rating, userRatingCount, priceLevel ("PRICE_LEVEL_INEXPENSIVE" | "PRICE_LEVEL_MODERATE" | ...), primaryTypeDisplayName: { text } }] } }
 - Text search: path "/v1/places:searchText", body { textQuery, locationBias? }. Place details: GET path "/v1/places/{id}" with a fieldMask.
-- Place details for one competitor: platform.fetch("google_places", { path: "/v1/places/" + id, method: "GET", fieldMask: "editorialSummary,priceRange,websiteUri,reviews,servesBreakfast,servesBrunch,servesLunch,servesDinner,servesVegetarianFood,servesBeer,servesWine,servesCocktails,servesDessert,servesCoffee,takeout,delivery,dineIn" })
+- Place details for one place: platform.fetch("google_places", { path: "/v1/places/" + id, method: "GET", fieldMask: "editorialSummary,priceRange,websiteUri,reviews,servesBreakfast,servesBrunch,servesLunch,servesDinner,servesVegetarianFood,servesBeer,servesWine,servesCocktails,servesDessert,servesCoffee,takeout,delivery,dineIn" })
   → { status, data: { editorialSummary?: { text }, priceRange?: { startPrice: { units: "10" }, endPrice: { units: "20" } }, websiteUri?, reviews?: [{ rating, text: { text } }] (up to 5), servesLunch?: boolean, ... } }. Any field can be missing.
-- Google has NO menu field. A competitor menu comparison must be grounded in the place details above, never invented from the name. What a competitor-research app must contain:
-  0. Manifest: "open": "direct"; inputs: a location (defaults to the person's own restaurant; allowCustomCoordinates: true so corporate can scout), a radius in miles with a default, and the optional focus textarea.
-  1. Map (our location, the search radius, competitors) plus a list sorted by distance with rating and price level; selecting one opens its details.
-  2. A "Compare their menu to ours" button per competitor that fetches place details, then calls platform.ai.complete({ prompt, output: "comparison" }) (declare "comparison" in aiOutputs with the sections of point 3 plus "anythingElse") with: our full menu with prices (resource "menu") and our price band per category; their typical spend (priceRange, else price level), Google's description, what they serve, and their recent review texts. Tell the model to only name competitor dishes or prices that appear in those facts.
-  3. The result shows, in this order: who is cheaper with the numbers compared (their typical spend vs our price bands); what they sell (as mentioned by Google and guests); what we both sell (naming our items); what they have that we don't (dishes, dayparts, alcohol, delivery); what their guests praise and complain about; exactly three concrete moves for us that name one of our items or a price.
-  4. A "Based on" line listing the sources used, saying that Google doesn't publish full menus, and saying so when the data is sample data (\`_mock\`).
-  5. Save each comparison in a collection (one per competitor) so the team reopens it without paying again, plus a notes/pins collection.
+- Limits of the service: Google has NO menu field and no item prices. Anything the app says about another restaurant's food or prices must come from the place details above (description, price range, what it serves, review texts), never from its name.
+
+# Outside data and AI together (any app)
+- Gather the facts first (platform data + the outside service), put them in the prompt, and tell the model to use only those facts.
+- Show a "Based on" line naming the sources, what the source does not provide, and that it is sample data when \`_mock\` is true.
 - Maps: use react-leaflet (MapContainer, TileLayer, Marker, Popup, Circle, CircleMarker) with OpenStreetMap tiles "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" (attribution "© OpenStreetMap"). Give the MapContainer an explicit height (e.g. style={{ height: 420 }}) and import nothing from "leaflet/dist/...".
 
 # Design rules (apps must look native to the platform)
@@ -115,8 +100,7 @@ export function systemPrompt(): string {
 # SDK (exact types; the compiler typechecks against this)
 ${sdk}
 
-# Reference app (GM Bonus Calculator) — follow its structure and style
-${refText}
+${skeleton}
 `;
   return cached;
 }

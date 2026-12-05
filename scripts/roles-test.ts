@@ -1,13 +1,12 @@
 /**
  * Proves that write rules inside a mini app are enforced by the gateway, not by the app's UI.
- * Uses the seeded GM Bonus Calculator: GMs may submit a payout, only corporate may approve or edit one,
- * assistant GMs and kitchen managers may not write at all. Run: npm run test:roles
+ * No app is pre-installed, so the test first builds a bonus calculator through the builder (real controller,
+ * scripted mock model, no key needed), then checks the rules from its plan: GMs may submit a payout, only
+ * corporate may approve or edit one, assistant GMs and kitchen managers may not write at all.
+ * Run: npm run test:roles
  */
 import "dotenv/config";
-import { client as sql } from "../src/db";
-import { ctxForUser } from "../src/server/context";
-import { store } from "../src/server/apps/store";
-import { parseManifest } from "../src/server/apps/manifest";
+import { buildWithBuilder } from "./lib/build-app";
 
 let failed = 0;
 const expect = async (label: string, want: "ALLOWED" | "REJECTED", fn: () => Promise<unknown>) => {
@@ -18,7 +17,13 @@ const expect = async (label: string, want: "ALLOWED" | "REJECTED", fn: () => Pro
 };
 
 (async () => {
-  const [app] = await sql`select a.id, a.tenant_id, v.id as version_id, v.manifest from apps a join app_versions v on v.id = a.published_version_id where a.slug = 'gm-bonus'`;
+  const built = await buildWithBuilder("A monthly bonus calculator for GMs: $25 per 5-star review, capped at $1,000. GMs submit it, corporate approves.");
+  const app = built.app;
+  console.log(`Built "${app.name}" through the builder (app ${app.id}, version ${app.version_id})\n`);
+  const { client: sql } = await import("../src/db");
+  const { ctxForUser } = await import("../src/server/context");
+  const { store } = await import("../src/server/apps/store");
+  const { parseManifest } = await import("../src/server/apps/manifest");
   const manifest = parseManifest(app.manifest);
   const user = async (role: string, tenantId: number, locationId?: number) => {
     const [u] = await sql`select id from users where role::text = ${role} and tenant_id = ${tenantId} ${locationId ? sql`and location_id = ${locationId}` : sql``} order by id limit 1`;
@@ -51,7 +56,7 @@ const expect = async (label: string, want: "ALLOWED" | "REJECTED", fn: () => Pro
   });
   await expect("Corporate approves it", "ALLOWED", () => store.update(corp, { collection: "payouts", id, patch: { status: "approved", approvedBy: "Priya Shah" } }));
 
-  await sql`delete from app_records where id = ${id}`; // leave demo data untouched
+  await built.remove(); // leave the database as it was: no apps
   await sql.end();
   console.log(failed ? `\n${failed} check(s) failed` : "\nAll role checks passed");
   process.exit(failed ? 1 : 0);

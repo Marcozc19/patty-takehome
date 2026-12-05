@@ -115,7 +115,7 @@ The harness is a server-side tool-use loop on the OpenAI Responses API, streamed
 - Per-session budgets: max agent turns, max tokens, max wall-clock time. Hitting any one triggers escalation, not a silent stop.
 - Max file count and bundle size; dependency allowlist enforced by the compiler.
 - The agent's context never contains secret values or other tenants' data — schema and sample rows are scoped to the builder's tenant.
-- System prompt pins the package contract, the SDK types, allowed components, design rules and the reference app (`src/miniapps/gm-bonus`). Code that calls `fetch`, `window.parent`, `localStorage` or `eval` directly, or imports outside its own files, fails the lint/import policy in `build` (early feedback; the sandbox is the boundary).
+- System prompt pins the package contract, the SDK types, allowed components, design rules and a generic code skeleton (`src/server/agent/prompt-skeleton.md`: file layout, an App.tsx outline with placeholders, one snippet per SDK call). It holds no example app, so each build is the agent's own work. Code that calls `fetch`, `window.parent`, `localStorage` or `eval` directly, or imports outside its own files, fails the lint/import policy in `build` (early feedback; the sandbox is the boundary).
 
 ### Agent topology: one agent, no multi-agent framework
 
@@ -256,7 +256,7 @@ Prompt: *"Build me a simple GM bonus calculator based on 5-star ratings."*
 5. **Check and preview:** the preview shows real numbers from the tenant's data; View as a GM shows only their location.
 6. **Publish:** audience = corporate + GMs at all locations.
 
-No API keys, no migrations, no new tables. (Reference implementation: `src/miniapps/gm-bonus`.)
+No API keys, no migrations, no new tables.
 
 ### Competitor research map (external API + secrets)
 

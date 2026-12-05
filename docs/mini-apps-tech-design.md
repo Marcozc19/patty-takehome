@@ -22,7 +22,7 @@ App Gateway: verify token → ctxForUser(sub) → check manifest scopes → exec
   2. Typecheck against the real SDK and shadcn types.
   3. esbuild IIFE bundle, with allowlisted imports mapped to the host's module registry.
   4. Tailwind CSS generated for exactly the classes used, with the shared theme.
-  - The reference app compiles in about 1.8 s to about 10 KB of JS.
+  - A small app compiles in about 1.8 s to about 10 KB of JS.
 - **Runtime host** (`public/runtime/host.js`), built once: React, the platform's shadcn components (29), lucide, Recharts, Leaflet / react-leaflet, date-fns, the SDK. Apps can't install npm packages, which removes supply-chain risk.
 - **Sandbox:** `sandbox="allow-scripts allow-forms"` without allow-same-origin, so the app runs on an opaque origin. CSP: `default-src 'none'`, nonce scripts plus the host only, `connect-src 'none'`, images limited to the runtime and map tiles.
 - **Frame navigation:** a sandboxed frame can still navigate itself, which would let app code send data out in a URL. Platform pages send `Content-Security-Policy: frame-src 'self'`, so the app frame can only load this origin.
@@ -87,7 +87,7 @@ App Gateway: verify token → ctxForUser(sub) → check manifest scopes → exec
 ## 7. Agent harness (next)
 - OpenAI Responses API with function calling (`gpt-6.2-sol` by default, `OPENAI_AGENT_MODEL`), streamed to the chat over SSE. Quick calls (intake, escalation notes, `platform.ai`) use `gpt-6-luna` (`OPENAI_FAST_MODEL`).
 - Loop: scope check (unreasonable requests are rejected here) → clarify (as many questions as needed) → `propose_plan` (manifest, which becomes the plan card) → approval → build tools (`get_schema`, `write_file`, `read_file`, `build`, `request_connection`, `escalate`) → up to 5 fix attempts → escalate.
-- Context: SDK types, resource schemas, allowed components, design rules, the reference app (`src/miniapps/gm-bonus`).
+- Context: SDK types, resource schemas, allowed components, design rules, and a generic code skeleton (`src/server/agent/prompt-skeleton.md`: file layout, an App.tsx outline with placeholders, one snippet per SDK call). No example app is given to the agent and none is seeded; every app is built through the builder.
 - Guardrails: token budgets; unreasonable requests rejected at the scope check; `escalations` table, team inbox and webhook for legitimate requests that are blocked.
 
 ## Escalation (as built)

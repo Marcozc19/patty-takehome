@@ -25,6 +25,7 @@ import { ConnectCard } from "./connect-card";
 import { TicketCard } from "./ticket-card";
 import { DeleteAppButton } from "./delete-app-button";
 import { InputForm, type Loc } from "./input-form";
+import { LinkSpinner } from "@/components/pending";
 
 type AppInfo = {
   id: number; name: string; summary: string; icon: string; status: string; draftVersionId: number | null; publishedVersionId: number | null;
@@ -47,6 +48,10 @@ export function Builder(props: {
   const [events, setEvents] = useState<UiEvent[]>(props.events);
   const [streaming, setStreaming] = useState("");
   const [busy, setBusy] = useState(false);
+  // What the builder is doing right now (shown while busy), when this run started, and when the server was last heard from.
+  const [activity, setActivity] = useState("Connecting to the builder");
+  const [startedAt, setStartedAt] = useState(0);
+  const lastHeard = useRef(0);
   const [draft, setDraft] = useState("");
   const [preview, setPreview] = useState(props.preview);
   const [viewAs, setViewAs] = useState<number>(props.me);
@@ -82,6 +87,7 @@ export function Builder(props: {
   const sendOnce = useCallback(async (action: Action): Promise<"done" | "resume" | "cut" | "locked" | "failed"> => {
     let end: "done" | "resume" | "cut" | "locked" = "cut";
     let res: Response;
+    setActivity("Connecting to the builder"); lastHeard.current = Date.now();
     try {
       res = await fetch(`/api/apps/${props.app.id}/agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action) });
       if (!res.ok || !res.body) throw new Error(res.status >= 500 ? "" : (await res.text()).slice(0, 200));
@@ -89,6 +95,7 @@ export function Builder(props: {
       setEvents((list) => [...list, { id: -Date.now(), seq: 0, type: "error", payload: { message: `Couldn't reach the builder. ${(err as Error).message ?? ""}`.trim() + " Press Continue to try again." }, createdAt: new Date().toISOString() }]);
       return "failed";
     }
+    setActivity("Thinking"); lastHeard.current = Date.now();
     try {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -96,13 +103,15 @@ export function Builder(props: {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        lastHeard.current = Date.now(); // any bytes count, including the server's heartbeat
         buf += dec.decode(value, { stream: true });
         let i;
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
           if (!chunk.startsWith("data: ")) continue;
           const e = JSON.parse(chunk.slice(6)) as { type: string; id?: number; payload: Record<string, unknown> };
-          if (e.type === "text_delta") setStreaming((s) => s + String(e.payload.delta));
+          if (e.type === "status") setActivity(String(e.payload.label));
+          else if (e.type === "text_delta") { setStreaming((s) => s + String(e.payload.delta)); setActivity("Writing a reply"); }
           else if (e.type === "text_reset") setStreaming("");
           else if (e.type === "done") end = e.payload.locked ? "locked" : e.payload.resume ? "resume" : "done";
           else if (e.id) {
@@ -127,7 +136,7 @@ export function Builder(props: {
    * resumed, and a request that is cut off is picked up from its last saved step. The builder sees one continuous build.
    */
   const send = useCallback(async (action: Action) => {
-    setBusy(true); setStreaming("");
+    setBusy(true); setStreaming(""); setStartedAt(Date.now());
     setEvents((list) => list.filter((e) => e.id >= 0)); // a new attempt clears the last local error
     try {
       let next: Action | null = action;
@@ -145,6 +154,7 @@ export function Builder(props: {
           break;
         }
         // A cut-off request may still hold the session for a moment; a refused one certainly does.
+        setActivity(end === "resume" ? "Carrying on with the build" : "Reconnecting to the builder");
         if (end !== "resume") await new Promise((r) => setTimeout(r, end === "locked" ? 5000 : 2000));
         next = { kind: "continue" };
       }
@@ -192,7 +202,7 @@ export function Builder(props: {
             </Button>
           )}
           {!busy && <DeleteAppButton variant="text" appId={props.app.id} name={manifest?.name ?? props.app.name} published={live} redirectTo="/apps" />}
-          {live && <Button asChild size="sm" variant="ghost"><Link href={`/apps/${props.app.id}`}><ExternalLink size={14} /> Open app</Link></Button>}
+          {live && <Button asChild size="sm" variant="ghost"><Link href={`/apps/${props.app.id}`}><ExternalLink size={14} /> Open app<LinkSpinner /></Link></Button>}
           <Button size="sm" className="bg-brand text-white hover:bg-brand/90" disabled={!preview || busy} onClick={() => setPublishOpen(true)}>
             <Rocket size={14} /> {live ? (unpublished ? "Publish changes" : "Sharing") : "Publish"}
           </Button>
@@ -216,7 +226,7 @@ export function Builder(props: {
                 onConnected={(p) => { setConnected((c) => ({ ...c, [p]: true })); if (preview) void refreshToken(preview.versionId); }} />
             ))}
             {streaming && <Bubble who="agent">{streaming}</Bubble>}
-            {busy && <p className="flex items-center gap-2 text-[13px] text-ink-3"><Loader2 size={14} className="animate-spin" /> Working…</p>}
+            {busy && <Activity label={activity} startedAt={startedAt} lastHeard={lastHeard} />}
             {!busy && events.length > 0 && ((["error", "notice"].includes(events[events.length - 1].type) && !/^(Published|Waiting)/.test(String(events[events.length - 1].payload.text ?? ""))) || interrupted) && (
               <Button size="sm" variant="outline" onClick={() => send({ kind: "continue" })}><RotateCw size={14} /> Continue</Button>
             )}
@@ -288,6 +298,41 @@ export function Builder(props: {
       <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} app={props.app} locations={props.locations}
         needs={(manifest?.connections ?? []).filter((c) => !connected[c]).map((c) => props.connections.find((x) => x.provider === c)?.label ?? c)}
         onDone={() => { setPublishOpen(false); router.refresh(); }} />
+    </div>
+  );
+}
+
+/**
+ * The "not stuck" line under the chat while the builder works: what it is doing, how long this run has taken, and,
+ * when the server goes quiet (it sends a heartbeat every 5 s), whether the wait is the connection rather than the build.
+ */
+function Activity({ label, startedAt, lastHeard }: { label: string; startedAt: number; lastHeard: React.RefObject<number> }) {
+  const [now, setNow] = useState(startedAt);
+  const [online, setOnline] = useState(true);
+  const [quiet, setQuiet] = useState(0);
+  useEffect(() => {
+    const tick = () => { setNow(Date.now()); setOnline(navigator.onLine); setQuiet(Math.round((Date.now() - lastHeard.current) / 1000)); };
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, [lastHeard]);
+  const secs = Math.max(0, Math.round((now - startedAt) / 1000));
+  const elapsed = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
+  const hint = !online ? "You're offline. The build picks up where it left off when you're back."
+    : quiet >= 15 ? `Nothing from the server for ${quiet}s. This looks like a slow connection, not the build. Still trying.`
+    : secs >= 45 ? "Still working. A full build usually takes one to three minutes."
+    : null;
+  const stalled = !online || quiet >= 15;
+  return (
+    <div role="status" aria-live="polite" className="rounded-lg border border-border bg-card px-3 py-2.5">
+      <div className="flex items-center gap-2 text-[13px]">
+        {stalled ? <CircleAlert size={14} className="shrink-0 text-warning" /> : <Loader2 size={14} className="shrink-0 animate-spin text-brand" />}
+        <span className="min-w-0 flex-1 truncate font-medium">{label}…</span>
+        <span className="num text-xs text-ink-3 tabular-nums" aria-hidden>{elapsed}</span>
+      </div>
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <div className={`h-full w-1/3 rounded-full ${stalled ? "bg-warning/60" : "activity-slide bg-brand"}`} />
+      </div>
+      {hint && <p className={`mt-2 text-xs leading-snug ${stalled ? "text-warning" : "text-ink-3"}`}>{hint}</p>}
     </div>
   );
 }
@@ -368,7 +413,7 @@ function EventView({ e, appId, busy, connected, conns, onApprove, onRevise, onAn
               {/* Plain buttons, one per row: long answers wrap inside the card instead of running past its edge. */}
               {options.map((o) => (
                 <button key={o} type="button" disabled={!pending || busy} onClick={() => onAnswer(o)}
-                  className={`block w-full min-w-0 rounded-md border px-3 py-2 text-left text-[13px] leading-snug whitespace-normal [overflow-wrap:anywhere] transition-colors disabled:cursor-default ${
+                  className={`block w-full min-w-0 rounded-md border px-3 py-2 text-left text-[13px] leading-snug whitespace-normal [overflow-wrap:anywhere] transition-all enabled:cursor-pointer enabled:active:scale-[0.99] enabled:active:bg-brand/10 disabled:cursor-default ${
                     p.reply === o ? "border-brand bg-brand/10 font-medium text-foreground"
                     : pending ? "border-border bg-background hover:border-brand hover:bg-brand/5 disabled:opacity-60"
                     : "border-border bg-background text-ink-3"}`}>

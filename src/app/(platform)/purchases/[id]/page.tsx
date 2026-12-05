@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/pending";
 import { notFound } from "next/navigation";
 import clsx from "clsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -7,7 +8,6 @@ import { getCtx } from "@/server/context";
 import { getPurchaseOrder } from "@/server/data/purchases";
 import { markReceivedAction } from "@/server/actions";
 import {PageHeader, Section, Flag, th, td } from "@/components/platform";
-import { Button } from "@/components/ui/button";
 import { money, date } from "@/lib/format";
 
 export default async function PurchaseOrderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -22,7 +22,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
       <Link href="/purchases" className="mb-3 inline-flex items-center gap-1 text-[13px] text-ink-2 hover:underline"><ChevronLeft size={14} />Purchases</Link>
       <PageHeader title={`PO-${String(po.id).padStart(5, "0")}`} scope={`${po.supplier} to ${po.location_name}`}
         actions={po.status === "ordered" ? (
-          <form action={markReceivedAction}><input type="hidden" name="poId" value={po.id} /><Button size="sm" type="submit">Mark received</Button></form>
+          <form action={markReceivedAction}><input type="hidden" name="poId" value={po.id} /><SubmitButton size="sm" pendingLabel="Saving…">Mark received</SubmitButton></form>
         ) : <Flag tone="muted">{po.status === "received" ? `Received ${date(po.received_at)}` : "Draft"}</Flag>} />
 
       <dl className="mb-6 flex flex-wrap gap-x-10 gap-y-3 rounded-lg border border-border bg-card px-6 py-4 text-[13.5px]">

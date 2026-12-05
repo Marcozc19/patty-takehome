@@ -41,7 +41,7 @@ export function IdeaCards({ target }: { target: string }) {
     <div className="grid gap-3 sm:grid-cols-2">
       {IDEAS.map(({ icon: Icon, title, blurb, tags, prompt }) => (
         <button key={title} type="button"
-          className="flex flex-col items-start gap-2 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-brand focus-visible:border-brand focus-visible:outline-none"
+          className="flex flex-col items-start gap-2 cursor-pointer rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-brand focus-visible:border-brand focus-visible:outline-none active:scale-[0.98] active:border-brand active:bg-brand/5"
           onClick={() => { const el = document.getElementById(target) as HTMLTextAreaElement | null; if (el) { el.value = prompt; el.focus(); } }}>
           <span className="flex items-center gap-2.5">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand" aria-hidden><Icon size={17} strokeWidth={1.75} /></span>

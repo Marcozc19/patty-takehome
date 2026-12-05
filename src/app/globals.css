@@ -29,4 +29,12 @@
     from { transform: scaleX(0); }
     to { transform: scaleX(1); }
   }
+  /* the builder's "still working" bar: a short segment sliding across its track */
+  .activity-slide {
+    animation: activity-slide 1.4s ease-in-out infinite;
+  }
+  @keyframes activity-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(300%); }
+  }
 }

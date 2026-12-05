@@ -3,7 +3,7 @@ import { Database, PencilLine, Plug, ShieldCheck, Sparkles, Users } from "lucide
 import { getCtx } from "@/server/context";
 import { createAppAction } from "@/server/apps/actions";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
+import { SubmitButton } from "@/components/pending";
 import { IdeaCards } from "@/components/apps/idea-cards";
 
 const STEPS = [
@@ -38,7 +38,7 @@ export default async function NewAppPage() {
           placeholder="Show our GMs the competitors around their store on a map and compare menus and prices to ours" />
         <div className="flex flex-wrap items-center justify-between gap-3 px-2 pt-1 pb-0.5">
           <span className="flex items-center gap-1.5 text-xs text-ink-3"><ShieldCheck size={14} strokeWidth={1.75} aria-hidden /> Nothing is built until you approve the plan.</span>
-          <Button type="submit" className="bg-brand text-white hover:bg-brand/90"><Sparkles size={16} /> Draft a plan</Button>
+          <SubmitButton className="bg-brand text-white hover:bg-brand/90" pendingLabel="Opening the builder…"><Sparkles size={16} /> Draft a plan</SubmitButton>
         </div>
       </form>
 

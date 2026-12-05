@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LinkSpinner } from "./pending";
 import { Plus, LayoutGrid, MessageSquarePlus } from "lucide-react";
 import type { SidebarApp } from "@/server/data/apps";
 import { NavLink } from "./nav";
@@ -21,8 +22,9 @@ export function AppsNav({ apps, role }: { apps: SidebarApp[]; role: "corporate" 
         <NavLink href="/apps" exact icon={<LayoutGrid size={16} strokeWidth={1.75} />}>All apps</NavLink>
         {role === "corporate" ? (
           <>
-            <Link href="/apps/new" className="mt-1 flex items-center gap-2.5 rounded-md border border-dashed border-border px-3 py-2 text-[13.5px] text-ink-2 hover:border-brand hover:text-foreground">
+            <Link href="/apps/new" className="mt-1 flex items-center gap-2.5 rounded-md border border-dashed border-border px-3 py-2 text-[13.5px] text-ink-2 transition-all select-none hover:border-brand hover:text-foreground active:scale-[0.98] active:bg-card">
               <Plus size={16} strokeWidth={1.75} className="text-brand" /> Build an app
+              <LinkSpinner className="ml-auto text-ink-3" />
             </Link>
           </>
         ) : (

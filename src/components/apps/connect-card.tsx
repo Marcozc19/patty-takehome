@@ -40,12 +40,12 @@ export function ConnectCard({ provider, label, reason, managedAvailable, connect
           {connected && !editing && (
             <p className="mt-0.5 text-[13px] text-ink-2">
               {last4 ? `Using your key ending in ${last4}.` : "Ready for every app that needs it."}{" "}
-              {!compact && <button className="text-brand hover:underline" onClick={() => setEditing(true)}>Replace key</button>}
+              {!compact && <button className="cursor-pointer text-brand hover:underline active:opacity-60" onClick={() => setEditing(true)}>Replace key</button>}
             </p>
           )}
           {!connected && !editing && (
             <p className="mt-0.5 text-[13px] text-ink-2">Not connected. The builder asks for it when an app needs it.{" "}
-              <button className="text-brand hover:underline" onClick={() => setEditing(true)}>Add a key now</button></p>
+              <button className="cursor-pointer text-brand hover:underline active:opacity-60" onClick={() => setEditing(true)}>Add a key now</button></p>
           )}
           {!connected && editing && <p className="mt-0.5 text-xs text-ink-3">Until it&apos;s connected, the preview uses sample data.</p>}
           {editing && (
@@ -55,7 +55,7 @@ export function ConnectCard({ provider, label, reason, managedAvailable, connect
                 <Button onClick={() => save("byok")} disabled={pending || key.trim().length < 8}>{pending ? "Checking…" : "Save key"}</Button>
               </div>
               {managedAvailable && (
-                <button className="self-start text-[13px] text-brand hover:underline disabled:opacity-50" disabled={pending} onClick={() => save("managed")}>
+                <button className="cursor-pointer self-start text-[13px] text-brand hover:underline active:opacity-60 disabled:cursor-default disabled:opacity-50" disabled={pending} onClick={() => save("managed")}>
                   Or use the platform&apos;s key (billed to your plan)
                 </button>
               )}

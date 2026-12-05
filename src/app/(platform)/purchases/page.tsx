@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/pending";
 import { notFound } from "next/navigation";
 import clsx from "clsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -168,7 +169,7 @@ function ReceiveButton({ id, compact }: { id: number; compact?: boolean }) {
   return (
     <form action={markReceivedAction}>
       <input type="hidden" name="poId" value={id} />
-      <Button size="sm" type="submit" variant={compact ? "outline" : "default"}>Mark received</Button>
+      <SubmitButton size="sm" variant={compact ? "outline" : "default"} pendingLabel="Saving…">Mark received</SubmitButton>
     </form>
   );
 }

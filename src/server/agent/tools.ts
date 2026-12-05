@@ -39,7 +39,7 @@ export const TOOL_DEFS: FunctionTool[] = [
   },
   {
     type: "function", name: "update_manifest", strict: false,
-    description: "Replace the manifest after approval (e.g. new setting or input). If it adds data, collections, connections or AI, the builder must approve it again.",
+    description: "Replace the manifest after approval (e.g. new setting or input). If it adds data, collections, connections or AI, or adds or changes a stored query, the builder must approve it again.",
     parameters: { type: "object", properties: { manifest: { type: "object", description: "The full new manifest." } }, required: ["manifest"] },
   },
   // Stored queries are switched on with APP_QUERIES=1 (see queries-flag.ts); without it the agent never hears of them.
@@ -90,7 +90,12 @@ export function widens(approved: Manifest | null, next: Manifest): boolean {
   return !sub(next.data, approved.data) || !sub(next.connections, approved.connections) || (next.ai && !approved.ai)
     || !sub(next.collections.map((c) => c.name), approved.collections.map((c) => c.name))
     // Any change to who may write a collection goes back to the builder.
-    || next.collections.some((c) => JSON.stringify(c.access) !== JSON.stringify(approved.collections.find((a) => a.name === c.name)?.access));
+    || next.collections.some((c) => JSON.stringify(c.access) !== JSON.stringify(approved.collections.find((a) => a.name === c.name)?.access))
+    // A new stored query, or different SQL or parameters under an approved name, reads data the builder hasn't seen.
+    || next.queries.some((q) => {
+      const a = (approved.queries ?? []).find((x) => x.name === q.name);
+      return !a || a.sql !== q.sql || JSON.stringify(a.params) !== JSON.stringify(q.params);
+    });
 }
 
 const clip = (v: unknown, n = 600) => { const s = JSON.stringify(v); return s.length > n ? JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "string" && x.length > 120 ? x.slice(0, 120) + "…" : x))) : v; };

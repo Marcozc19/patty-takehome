@@ -105,7 +105,9 @@ function sampleArgs(ctx: Ctx, q: QueryDef, asOf: string): Record<string, unknown
   for (const p of q.params) {
     const n = p.name.toLowerCase();
     out[p.name] = p.type === "date" ? (/(from|start|since|begin)/.test(n) ? shift(asOf, -27) : asOf)
-      : p.type === "number" ? (/(rating|stars)/.test(n) ? 5 : 10) : p.type === "boolean" ? true : p.type === "location" ? ctx.locationIds[0] : "";
+      : p.type === "number" ? (/(rating|stars)/.test(n) ? 5 : 10) : p.type === "boolean" ? true : p.type === "location" ? ctx.locationIds[0]
+      // Not "": an empty text value counts as "not given", which would refuse every required text parameter.
+      : "sample";
   }
   return out;
 }

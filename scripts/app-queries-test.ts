@@ -134,6 +134,22 @@ async function main() {
   const c4 = await checkQuery(corp1, q("select count(*) from reviews group by location_id, rating having count(*) > 0 union all select 1"), as_of);
   ok("build-time check asks for named columns", c4.ok === false || c4.columns.every((n) => n !== "?column?"), c4.ok ? c4.columns.join(",") : c4.errors[0]);
 
+  const c5 = await checkQuery(corp1, q("select id, rating from reviews where source = :src", [{ name: "src", type: "text" }]), as_of);
+  ok("build-time check can try a query with a required text parameter", c5.ok, c5.ok ? "" : c5.errors[0]);
+
+  // Approval: a query added or changed after the builder approved the plan goes back to the builder.
+  const { widens } = await import("../src/server/agent/tools");
+  const { parseManifest } = await import("../src/server/apps/manifest");
+  const plan = (queries: unknown[]) => parseManifest({ name: "Approval test", icon: "Clock", type: "report", open: "direct", summary: "Reviews per week for each restaurant.",
+    about: { uses: ["Reviews"], youChoose: ["Nothing"], youGet: ["A table"] }, roles: { corporate: "See every restaurant.", gm: "See your own restaurant." },
+    data: [], collections: [], settings: [], inputs: [], connections: [], ai: false, aiOutputs: [], queries });
+  const q1 = { name: "by_rating", description: "Reviews per rating", sql: "select rating, count(*) as n from reviews group by rating", params: [] };
+  const approved = plan([q1]);
+  ok("the same queries need no new approval", !widens(approved, plan([q1])));
+  ok("a new query needs approval again", widens(approved, plan([q1, { ...q1, name: "hours", description: "Hours per employee", sql: "select employee_id, count(*) as shifts from shifts group by employee_id" }])));
+  ok("changed SQL under an approved name needs approval again", widens(approved, plan([{ ...q1, sql: "select employee_id as rating, count(*) as n from shifts group by employee_id" }])));
+  ok("removing a query needs no new approval", !widens(approved, plan([])));
+
   console.log(`\n${pass} passed, ${fail} failed`);
   await sql.end();
   process.exit(fail ? 1 : 0);

@@ -7,9 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:push": "drizzle-kit push --force",
+    "db:push": "tsx scripts/migrate-escalations.ts && drizzle-kit push --force",
     "db:seed": "tsx src/db/seed.ts",
-    "db:reset": "drizzle-kit push --force && tsx src/db/seed.ts && tsx src/db/seed-apps.ts",
+    "db:reset": "tsx scripts/migrate-escalations.ts && drizzle-kit push --force && tsx src/db/seed.ts && tsx src/db/seed-apps.ts",
     "test:isolation": "tsx --conditions=react-server scripts/write-test.ts",
     "build:runtime": "tsx scripts/build-runtime.ts",
     "prebuild": "tsx scripts/build-runtime.ts",
@@ -17,7 +17,6 @@
     "test:sandbox": "tsx scripts/sandbox-test.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
     "@fontsource-variable/schibsted-grotesk": "^5.3.0",
     "ajv": "^8.20.0",
     "class-variance-authority": "^0.7.1",
@@ -28,6 +27,7 @@
     "leaflet": "^1.9.4",
     "lucide-react": "^1.87.0",
     "next": "15.5.29",
+    "openai": "^7.70.0",
     "postcss": "^8.5.34",
     "postgres": "^4.2.0",
     "radix-ui": "^1.8.2",

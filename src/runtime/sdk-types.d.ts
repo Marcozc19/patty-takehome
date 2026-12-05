@@ -58,6 +58,12 @@ declare module "@platform/sdk" {
   // ── Settings (declared in the plan; edited by corporate in a form) ─────
   export type SettingValue = string | number | boolean;
 
+  // ── Inputs (declared in the plan; filled in by the user on the "Use" form) ──
+  /** A `location` input: one of the user's locations, or custom coordinates (locationId null). */
+  export interface PlaceInput { locationId: number | null; name: string; lat: number; lng: number }
+  /** text/textarea/select/month ("YYYY-MM")/date ("YYYY-MM-DD") → string; number → number | null; boolean → boolean; location → PlaceInput. */
+  export type InputValue = string | number | boolean | PlaceInput | null;
+
   // ── External services & AI ─────────────────────────────────────────────
   export interface FetchRequest { path: string; method?: "GET" | "POST"; query?: Record<string, string | number>; body?: unknown; /** for Google APIs: X-Goog-FieldMask */ fieldMask?: string }
   export interface FetchResponse<T = unknown> { status: number; data: T }
@@ -70,6 +76,11 @@ declare module "@platform/sdk" {
     settings: Record<string, SettingValue>;
     /** Resolved settings for a specific location (includes per-location overrides). */
     settingsFor(locationId: number): Record<string, SettingValue>;
+    /**
+     * What the user entered on the platform's input form before the app opened (validated by the platform).
+     * Keys are the `inputs[].key` values in the manifest. The app does NOT render its own form for these.
+     */
+    inputs: Record<string, InputValue>;
     /** Call an external service through the platform proxy. The API key is added server-side. */
     fetch<T = unknown>(connection: string, req: FetchRequest): Promise<FetchResponse<T>>;
     ai: { complete(req: { prompt: string; system?: string; maxTokens?: number }): Promise<{ text: string }> };

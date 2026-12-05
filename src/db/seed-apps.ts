@@ -28,7 +28,7 @@ function readApp(dir: string) {
 
 async function main() {
   await sql`truncate apps, app_versions, app_audiences, app_records, app_settings, app_messages, connections, connection_calls,
-    app_feedback, app_feedback_replies, app_requests, escalations, app_notifications restart identity cascade`;
+    app_feedback, app_feedback_replies, app_requests, escalations, agent_events, build_sessions, app_notifications restart identity cascade`;
 
   const [tenant] = await sql`select id from tenants where slug = 'taco-fiesta'`;
   const [priya] = await sql`select id from users where tenant_id = ${tenant.id} and role = 'corporate' order by id limit 1`;

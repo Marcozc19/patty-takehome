@@ -57,10 +57,38 @@ export async function saveConnection(ctx: Ctx, provider: string, mode: "managed"
   if (ctx.role !== "corporate") throw new GatewayError("Only corporate can connect services.");
   if (!PROVIDERS[provider]) throw new GatewayError(`Unknown service "${provider}".`);
   if (mode === "byok" && (!secret || secret.trim().length < 8)) throw new GatewayError("Enter a valid API key.");
+  if (mode === "managed" && !managedAvailable(provider)) throw new GatewayError("There's no platform key for this service. Paste your own key.");
+  if (mode === "byok") {
+    const err = await validateKey(provider, secret!.trim());
+    if (err) throw new GatewayError(`That key didn't work: ${err}`);
+  }
   await sql`delete from connections where tenant_id = ${ctx.tenantId} and provider = ${provider}`;
   await sql`insert into connections (tenant_id, provider, mode, secret_ciphertext, secret_last4, created_by)
     values (${ctx.tenantId}, ${provider}, ${mode}, ${mode === "byok" ? encrypt(secret!.trim()) : null},
             ${mode === "byok" ? secret!.trim().slice(-4) : null}, ${ctx.user.id})`;
+}
+
+/**
+ * Check a key before saving it, so a bad key fails in the builder (with the provider's error), not in front of a GM.
+ * Returns null when the key works.
+ */
+export async function validateKey(provider: string, key: string): Promise<string | null> {
+  if (provider === "google_places") {
+    try {
+      const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.id" },
+        body: JSON.stringify({ textQuery: "restaurant", pageSize: 1 }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) return null;
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      return body?.error?.message ?? `Google returned ${res.status}.`;
+    } catch {
+      return "Couldn't reach Google to check the key. Try again.";
+    }
+  }
+  return null;
 }
 
 export function managedAvailable(provider: string) {
@@ -72,11 +100,13 @@ export function managedAvailable(provider: string) {
 const rate = new Map<string, { windowStart: number; n: number }>();
 const LIMIT_PER_MIN = 60;
 
-export async function proxyFetch(ctx: Ctx, appId: number, provider: string, req: FetchReq) {
+export async function proxyFetch(ctx: Ctx, appId: number, provider: string, req: FetchReq, opts: { draft?: boolean } = {}) {
   const p = PROVIDERS[provider];
   if (!p) throw new GatewayError(`Unknown service "${provider}".`);
   if (!req?.path || !p.allowedPaths.some((re) => re.test(req.path))) throw new GatewayError(`Path "${req?.path}" is not allowed for ${p.label}.`);
   const conn = await getConnection(ctx.tenantId, provider);
+  // Drafts in the builder work before the key is connected: sample data, clearly marked `_mock`.
+  if (!conn && opts.draft && p.mock) return { status: 200, data: p.mock(req, ctx) };
   if (!conn) throw new GatewayError(`${p.label} isn't connected yet. Ask your corporate team to connect it.`);
 
   const k = `${ctx.tenantId}:${provider}`, now = Date.now(), w = rate.get(k);

@@ -20,6 +20,29 @@ const settingSchema = z.object({
   perLocation: z.boolean().default(false), // can corporate override this per location?
 });
 
+/**
+ * Inputs: what the person using the app fills in each time they press "Use" (layer 3 in the design doc).
+ * Rendered by the platform as a form before the app opens, validated on the server, and handed to the app as
+ * `platform.inputs`. Settings (layer 2) are rules corporate fixes once; inputs change per run.
+ *  - month: "YYYY-MM" (defaults to the last full month of data)
+ *  - location: one of the user's locations, or custom coordinates → { locationId, name, lat, lng }
+ */
+export const INPUT_TYPES = ["text", "textarea", "number", "boolean", "select", "month", "date", "location"] as const;
+const inputSchema = z.object({
+  key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),
+  label: z.string().min(1).max(60),
+  type: z.enum(INPUT_TYPES),
+  required: z.boolean().default(true),
+  default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  placeholder: z.string().max(120).optional(),
+  description: z.string().max(200).optional(),
+  unit: z.string().optional(),
+  options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  allowCustomCoordinates: z.boolean().default(false), // location: also allow typing latitude/longitude
+});
+
 const collectionSchema = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_]*$/),
   description: z.string(),
@@ -41,12 +64,14 @@ export const manifestSchema = z.object({
   data: z.array(z.enum(RESOURCES)).default([]),
   collections: z.array(collectionSchema).default([]),
   settings: z.array(settingSchema).default([]),
+  inputs: z.array(inputSchema).max(8).default([]),
   connections: z.array(z.enum(PROVIDERS)).default([]),
   ai: z.boolean().default(false),
 });
 
 export type Manifest = z.infer<typeof manifestSchema>;
 export type SettingDef = z.infer<typeof settingSchema>;
+export type InputDef = z.infer<typeof inputSchema>;
 
 export function parseManifest(raw: unknown): Manifest {
   return manifestSchema.parse(raw);

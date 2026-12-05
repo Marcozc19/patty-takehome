@@ -94,5 +94,14 @@
     }
   ],
   "connections": [],
-  "ai": false
+  "ai": false,
+  "inputs": [
+    {
+      "key": "month",
+      "label": "Month",
+      "type": "month",
+      "required": true,
+      "description": "Defaults to the last full month."
+    }
+  ]
 }

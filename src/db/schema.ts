@@ -340,16 +340,65 @@ export const appRequests = pgTable("app_requests", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Hand-offs to the Patty team (v1: database only). See docs/agent-harness-design.md "Escalation log". */
 export const escalations = pgTable("escalations", {
   id: serial("id").primaryKey(),
   tenantId: integer("tenant_id").notNull().references(() => tenants.id),
-  appId: integer("app_id").references(() => apps.id),
+  tenantName: text("tenant_name").notNull(),
   userId: integer("user_id").notNull().references(() => users.id),
-  reason: text("reason").notNull(), // out_of_scope | build_failed | needs_capability
-  summary: text("summary").notNull(),
-  status: text("status").notNull().default("open"),
+  userEmail: text("user_email").notNull(),
+  userRole: text("user_role").notNull(),
+  appId: integer("app_id").references(() => apps.id),
+  appVersionId: integer("app_version_id"),
+  sessionId: integer("session_id"),
+  // out_of_scope | missing_connection | missing_resource | needs_write_access | build_failures | repeated_error |
+  // no_preview_progress | user_frustration | budget_exceeded | idle_after_error | user_requested
+  trigger: text("trigger").notNull(),
+  severity: text("severity").notNull().default("medium"), // low | medium | high
+  userRequest: text("user_request").notNull().default(""),
+  problemSummary: text("problem_summary").notNull(),
+  lastError: text("last_error"),
+  needed: jsonb("needed"),
+  turns: integer("turns").notNull().default(0),
+  tokensUsed: integer("tokens_used").notNull().default(0),
+  status: text("status").notNull().default("open"), // open | in_progress | resolved | wont_fix
+  resolutionNote: text("resolution_note"),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index("escalations_tenant_idx").on(t.tenantId, t.status)]);
+
+/** One builder conversation for an app. Holds the working copy (files + manifest) between builds. */
+export const buildSessions = pgTable("build_sessions", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  appId: integer("app_id").notNull().references(() => apps.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  // intake | clarifying | planning | awaiting_approval | building | preview | published | escalated
+  state: text("state").notNull().default("intake"),
+  userRequest: text("user_request").notNull().default(""),
+  files: jsonb("files").$type<Record<string, string>>().notNull().default({}),
+  manifest: jsonb("manifest"),
+  approvedManifest: jsonb("approved_manifest"),
+  /** Tool calls waiting on the builder (plan approval, question) + results already computed for the same turn. */
+  pending: jsonb("pending"),
+  turns: integer("turns").notNull().default(0),
+  tokens: integer("tokens").notNull().default(0),
+  buildFailStreak: integer("build_fail_streak").notNull().default(0),
+  lastErrorSig: text("last_error_sig"),
+  turnsSincePreview: integer("turns_since_preview").notNull().default(0),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("build_sessions_app_idx").on(t.appId)]);
+
+/** Append-only log of every message, tool call and UI card in a session (replay, resume, escalation context). */
+export const agentEvents = pgTable("agent_events", {
+  id: serial("id").primaryKey(),
+  sessionId: integer("session_id").notNull().references(() => buildSessions.id),
+  seq: integer("seq").notNull(),
+  type: text("type").notNull(),
+  payload: jsonb("payload").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("agent_events_session_idx").on(t.sessionId, t.seq)]);
 
 /** "New app" cards / feedback notifications per user. */
 export const appNotifications = pgTable("app_notifications", {

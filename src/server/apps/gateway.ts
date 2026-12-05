@@ -52,7 +52,7 @@ export async function handleRpc(rawToken: string | null, method: string, params:
       const conn = String(params.connection);
       if (!m.connections.includes(conn as Manifest["connections"][number]))
         throw new GatewayError(`This app isn't approved to use "${conn}".`);
-      return proxyFetch(ctx, version.appId, conn, params.req as never);
+      return proxyFetch(ctx, version.appId, conn, params.req as never, { draft: token.preview });
     }
     case "ai.complete": {
       if (!m.ai) throw new GatewayError("This app isn't approved to use AI.");

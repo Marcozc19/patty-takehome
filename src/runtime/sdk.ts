@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type Boot = {
   context: Record<string, unknown> & { user: { locationId: number | null } };
   settings: { brand: Record<string, unknown>; byLocation: Record<string, Record<string, unknown>> };
+  inputs?: Record<string, unknown>;
 };
 
 declare global {
@@ -59,6 +60,7 @@ export const platform = {
   store: collection,
   settings: ownLoc ? resolvedFor(ownLoc) : boot.settings.brand,
   settingsFor: resolvedFor,
+  inputs: boot.inputs ?? {},
   fetch: (connection: string, req: unknown) => call("fetch", { connection, req }),
   ai: { complete: (req: unknown) => call<{ text: string }>("ai.complete", req) },
 };

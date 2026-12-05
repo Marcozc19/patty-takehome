@@ -7,8 +7,8 @@ import { useEffect, useRef, useState } from "react";
  * The iframe can only postMessage us; we forward RPCs to the gateway with the app token and
  * post results back. Messages are accepted only from this iframe's window.
  */
-export function AppFrame({ versionId, token, minHeight = 480, onEvent }: {
-  versionId: number; token: string; minHeight?: number;
+export function AppFrame({ versionId, token, inputs, minHeight = 480, onEvent }: {
+  versionId: number; token: string; minHeight?: number; /** encoded inputs (see lib/inputs-codec) */ inputs?: string;
   onEvent?: (e: { type: "ready" | "error" | "rpc"; message?: string; method?: string; ok?: boolean }) => void;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
@@ -56,8 +56,8 @@ export function AppFrame({ versionId, token, minHeight = 480, onEvent }: {
       )}
       <iframe
         ref={ref}
-        key={`${versionId}:${token}`}
-        src={`/runtime/v/${versionId}?t=${encodeURIComponent(token)}`}
+        key={`${versionId}:${token}:${inputs ?? ""}`}
+        src={`/runtime/v/${versionId}?t=${encodeURIComponent(token)}${inputs ? `&i=${encodeURIComponent(inputs)}` : ""}`}
         sandbox="allow-scripts allow-forms"
         title="Mini app"
         className="block w-full border-0"

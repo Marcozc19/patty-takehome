@@ -5,6 +5,8 @@ import { verifyAppToken } from "@/server/apps/token";
 import { loadVersion } from "@/server/apps/gateway";
 import { resolveSettings } from "@/server/apps/store";
 import { getPeriod } from "@/server/period";
+import { resolveInputs, inputDefaults } from "@/server/apps/inputs";
+import { decodeInputs } from "@/lib/inputs-codec";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,6 +33,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ versionI
     getPeriod(), resolveSettings(ctx, version.appId, version.manifest),
     sql`select location_id from users where id = ${ctx.user.id}`,
   ]);
+  // Inputs the user chose on the "Use" form. Re-validated here: the iframe URL is not trusted.
+  const rawInputs = decodeInputs(url.searchParams.get("i"));
+  const resolved = rawInputs ? resolveInputs(ctx, version.manifest, rawInputs, period.asOf) : null;
+  if (resolved && !resolved.ok) return new Response("Invalid inputs: " + Object.values(resolved.errors).join(" "), { status: 400 });
+  const inputs = resolved?.ok ? resolved.values : inputDefaults(ctx, version.manifest, period.asOf);
+
   const boot = {
     context: {
       user: { id: ctx.user.id, name: ctx.user.name, title: ctx.user.title, role: ctx.role, locationId: user.location_id },
@@ -40,6 +48,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ versionI
       app: { id: version.appId, name: row.name, version: version.number },
     },
     settings,
+    inputs,
   };
 
   const origin = url.origin;

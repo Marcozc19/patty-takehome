@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 export const RESOURCES = ["locations", "reviews", "sales_daily", "menu", "pnl", "purchases", "labor_daily"] as const;
-export const PROVIDERS = ["google_places"] as const;
+export const PROVIDERS = ["google_places", "web_menus"] as const; // ids of the entries in the connection catalog (connections.ts)
 
 const settingSchema = z.object({
   key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),
@@ -172,4 +172,4 @@ export const RESOURCE_LABEL: Record<(typeof RESOURCES)[number], string> = {
   purchases: "Purchase orders",
   labor_daily: "Labor hours & cost",
 };
-export const PROVIDER_LABEL: Record<(typeof PROVIDERS)[number], string> = { google_places: "Google Maps (Places)" };
+export const PROVIDER_LABEL: Record<(typeof PROVIDERS)[number], string> = { google_places: "Google Maps (Places)", web_menus: "Web menu reader" };

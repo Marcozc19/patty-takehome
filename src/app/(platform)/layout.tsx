@@ -2,7 +2,8 @@ import type { CSSProperties } from "react";
 import Link from "next/link";
 import { client as sql } from "@/db";
 import { getCtx } from "@/server/context";
-import { Nav } from "@/components/nav";
+import { Settings } from "lucide-react";
+import { Nav, NavLink } from "@/components/nav";
 import { AppsNav } from "@/components/apps-nav";
 import { listSidebarApps } from "@/server/data/apps";
 import { UserSwitcher } from "@/components/user-switcher";
@@ -32,6 +33,7 @@ export default async function PlatformLayout({ children }: { children: React.Rea
         <Nav />
         <AppsNav apps={apps} role={ctx.role} />
         <div className="mt-auto pt-6">
+          {ctx.role === "corporate" && <div className="mb-4"><NavLink href="/settings" icon={<Settings size={16} strokeWidth={1.75} />}>Settings</NavLink></div>}
           <div className="mb-3 px-2">
             <div className="text-[13.5px] font-medium">{ctx.user.name}</div>
             <div className="text-xs text-ink-3">{ctx.user.title}</div>

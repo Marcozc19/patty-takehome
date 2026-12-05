@@ -4,7 +4,7 @@ import { runAgent, type Action } from "@/server/agent/controller";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 600;
+export const maxDuration = 300; // Vercel Hobby caps functions at 300 s
 
 /**
  * Builder chat endpoint. POST an action; the response is a Server-Sent Events stream of the session's events

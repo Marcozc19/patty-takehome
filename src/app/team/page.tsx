@@ -30,10 +30,10 @@ export default async function TeamInbox({ searchParams }: { searchParams: Promis
     select e.*, a.name as app_name,
       (select count(*)::int from agent_events ev where ev.session_id = e.session_id) as events
     from escalations e left join apps a on a.id = e.app_id
-    where ${all ? sql`true` : sql`e.status in ('open', 'in_progress')`}
+    where ${all ? sql`e.status not in ('draft', 'dismissed')` : sql`e.status in ('open', 'in_progress')`}
     order by case e.severity when 'high' then 0 when 'medium' then 1 else 2 end, e.created_at desc limit 100`;
   const asks = await sql`
-    select trigger, count(*)::int as n from escalations where created_at > now() - interval '7 days' group by 1 order by 2 desc limit 5`;
+    select trigger, count(*)::int as n from escalations where created_at > now() - interval '7 days' and status not in ('draft', 'dismissed') group by 1 order by 2 desc limit 5`;
 
   return (
     <main className="mx-auto max-w-[980px] px-5 py-8">
@@ -67,7 +67,7 @@ export default async function TeamInbox({ searchParams }: { searchParams: Promis
             <p className="mt-1 text-[13px] text-ink-2">{e.tenant_name} · {e.user_email} ({e.user_role}){e.app_name ? ` · app “${e.app_name}”` : ""}</p>
             <dl className="mt-3 grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-[13px]">
               <dt className="text-ink-3">They asked</dt><dd className="whitespace-pre-wrap">{e.user_request || "(no request text)"}</dd>
-              <dt className="text-ink-3">What happened</dt><dd>{e.problem_summary}</dd>
+              <dt className="text-ink-3">What happened</dt><dd className="whitespace-pre-wrap">{e.problem_summary}</dd>
               {e.needed && <><dt className="text-ink-3">Would unblock</dt><dd>{Object.entries(e.needed as Record<string, unknown>).map(([k, v]) => `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? v.join(", ") : String(v)}`).join("; ")}</dd></>}
               {e.last_error && <><dt className="text-ink-3">Last error</dt><dd><pre className="overflow-x-auto rounded bg-secondary p-2 text-xs whitespace-pre-wrap">{String(e.last_error).slice(0, 600)}</pre></dd></>}
               <dt className="text-ink-3">Session</dt><dd className="text-ink-2">#{e.session_id ?? "none"} · {e.events} logged events · {e.turns} agent turns · {Number(e.tokens_used).toLocaleString()} tokens{e.app_version_id ? ` · draft version ${e.app_version_id} saved` : ""}</dd>

@@ -2,11 +2,12 @@ import "server-only";
 import { client as sql } from "@/db";
 import { ctxForUser } from "../context";
 import { parseManifest, type Manifest } from "./manifest";
-import { verifyAppToken, type AppToken } from "./token";
+import { verifyAppToken } from "./token";
 import { resources, GatewayError } from "./resources";
 import { store } from "./store";
 import { proxyFetch } from "./connections";
 import { aiComplete } from "./ai";
+import { noteCall } from "./runs";
 
 /**
  * The App Gateway: the single door between a sandboxed mini app and everything else.
@@ -25,7 +26,19 @@ export async function loadVersion(versionId: number): Promise<VersionInfo | null
   return info;
 }
 
+/** Every call is counted on the run it belongs to (run history), whether it worked or not. */
 export async function handleRpc(rawToken: string | null, method: string, params: Record<string, unknown>, sessionUserId: number) {
+  try {
+    const result = await dispatch(rawToken, method, params, sessionUserId);
+    await noteCall(rawToken, null);
+    return result;
+  } catch (e) {
+    await noteCall(rawToken, e instanceof GatewayError ? e.message : "Something went wrong on the platform.");
+    throw e;
+  }
+}
+
+async function dispatch(rawToken: string | null, method: string, params: Record<string, unknown>, sessionUserId: number) {
   const token = verifyAppToken(rawToken);
   if (!token) throw new GatewayError("Session expired. Reload the app.");
   if (token.actor !== sessionUserId) throw new GatewayError("This app session belongs to a different sign-in. Reload the page.");
@@ -38,7 +51,7 @@ export async function handleRpc(rawToken: string | null, method: string, params:
   const ctx = await ctxForUser(token.sub);
   if (!ctx || ctx.tenantId !== token.tenantId) throw new GatewayError("User not found.");
   const m = version.manifest;
-  const scope = { ctx, appId: version.appId, versionKey: String(version.id), manifest: m };
+  const scope = { ctx, appId: version.appId, versionKey: String(version.id), manifest: m, test: token.preview };
 
   switch (method) {
     case "data.query": {
@@ -50,9 +63,10 @@ export async function handleRpc(rawToken: string | null, method: string, params:
       return fn(ctx, (params.params as Record<string, unknown>) ?? {});
     }
     case "store.list": return store.list(scope, params as never);
-    case "store.insert": return previewGuard(token, () => store.insert(scope, params as never));
-    case "store.update": return previewGuard(token, () => store.update(scope, params as never));
-    case "store.remove": return previewGuard(token, () => store.remove(scope, params as never));
+    // In a preview (also under "View as") these save test data only: see store.ts.
+    case "store.insert": return store.insert(scope, params as never);
+    case "store.update": return store.update(scope, params as never);
+    case "store.remove": return store.remove(scope, params as never);
     case "fetch": {
       const conn = String(params.connection);
       if (!m.connections.includes(conn as Manifest["connections"][number]))
@@ -66,10 +80,4 @@ export async function handleRpc(rawToken: string | null, method: string, params:
     default:
       throw new GatewayError(`Unknown method "${method}".`);
   }
-}
-
-/** "View as" previews are read-only so a builder testing as a GM can't create data in the GM's name. */
-function previewGuard<T>(token: AppToken, fn: () => Promise<T>) {
-  if (token.preview && token.sub !== token.actor) throw new GatewayError("Read-only in “View as” preview. Switch back to yourself to save changes.");
-  return fn();
 }

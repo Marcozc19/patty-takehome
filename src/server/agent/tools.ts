@@ -51,10 +51,10 @@ export const TOOL_DEFS: FunctionTool[] = [
     question: str("The question"),
     options: { type: "array", items: { type: "string" }, description: "2–4 short answer choices (can be empty for free text)" },
   }),
-  fn("escalate", "Hand off to the Patty team when a legitimate request needs something the platform lacks, or you're stuck. Not for unreasonable requests: refuse those yourself. The draft stays saved.", {
+  fn("escalate", "Draft a help ticket for the Patty team when a legitimate request needs something the platform lacks, you're stuck, or the builder is frustrated and still not getting the app they want. The builder sees the ticket as a card, can add detail, and decides whether to send it. Not for unreasonable requests: refuse those yourself. The app draft stays saved.", {
     trigger: { type: "string", enum: ["missing_connection", "missing_resource", "needs_write_access", "build_failures", "repeated_error", "user_requested", "user_frustration"] },
-    summary: str("2–3 sentences: what you were building and what blocks it"),
-    needed: str("What would unblock it, e.g. 'Toast POS connection' or 'payroll resource with hourly wages'"),
+    summary: str("2–3 plain sentences the builder will read and can edit: what they want and what is blocking it. No jargon, no file names."),
+    needed: str("What would unblock it, in plain words, e.g. 'Toast POS connection' or 'payroll data with hourly wages'"),
     severity: { type: "string", enum: ["low", "medium", "high"], description: "low = feature request, medium = blocked with workaround, high = blocked" },
   }),
 ];
@@ -97,7 +97,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
     case "list_connections": {
       const list = await Promise.all(Object.entries(PROVIDERS).map(async ([id, p]) => {
         const c = await getConnection(ctx.tenantId, id);
-        return { provider: id, label: p.label, connected: Boolean(c), mode: c?.mode ?? null, platformKeyAvailable: managedAvailable(id) };
+        return { provider: id, label: p.label, provides: p.description, connected: Boolean(c), mode: c?.mode ?? null, platformKeyAvailable: managedAvailable(id) };
       }));
       return { output: { catalog: list, note: "Only these services exist. Anything else needs an escalation (missing_connection)." } };
     }
@@ -121,7 +121,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       return { output: p in session.files ? session.files[p] : { error: `No file "${p}". Files: ${Object.keys(session.files).join(", ") || "none"}` } };
     }
     case "write_file": {
-      const p = String(args.path).replace(/^\.?\//, "").replace(/^src\//, "");
+      const p = String(args.path).replace(/\\/g, "/").replace(/^\.?\//, "").replace(/^src\//, "");
       session.files = { ...session.files, [p]: String(args.content ?? "") };
       session.dirty = true;
       return { output: { ok: true, path: p, bytes: String(args.content ?? "").length } };
@@ -141,6 +141,8 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
         await emit("step", { label: `${p.label} is already connected`, tool: name, status: "ok" });
         return { output: { status: "connected" } };
       }
+      // Platform-provided capabilities have no key for the builder to enter, so there is no Connect card to show.
+      if (p.keyOwner === "platform") return { output: { status: "not_switched_on", note: `${p.label} is provided by the platform and isn't switched on yet. Keep building: the preview returns sample data with \`_mock: true\`. Tell the builder the app will use sample menus until the Patty team switches it on.` } };
       await emit("connect", { provider, label: p.label, reason: String(args.reason ?? ""), managedAvailable: managedAvailable(provider) });
       return { output: { status: "not_connected", note: "The builder now sees a Connect card. Keep building: until it's connected, platform.fetch in the preview returns sample data with `_mock: true`." } };
     }
@@ -171,7 +173,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       session.state = "clarifying";
       return { output: null, block: true };
     case "escalate":
-      return { output: { ok: true, note: "The Patty team has been looped in. Tell the builder in one or two sentences, then stop." }, stop: true };
+      return { output: { ok: true, note: "The builder now sees the ticket as a card and chooses whether to send it to the Patty team. It is not sent yet. Stop here." }, stop: true };
     default:
       return { output: { error: `Unknown tool "${name}".` } };
   }

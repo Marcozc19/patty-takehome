@@ -10,7 +10,8 @@ import { build, type Plugin } from "esbuild";
 import ts from "typescript";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readdirSync, existsSync, symlinkSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const ROOT = process.env.PLATFORM_ROOT ?? process.cwd();
@@ -37,10 +38,7 @@ export async function compileApp(files: Record<string, string>, opts: { typechec
   if (opts.lint !== false) errors.push(...lint(files));
   if (errors.length) return { ok: false, errors };
 
-  // Build inside the project so bare imports resolve to the platform's node_modules for typechecking.
-  const buildRoot = path.join(ROOT, ".miniapp-builds");
-  mkdirSync(buildRoot, { recursive: true });
-  const dir = mkdtempSync(path.join(buildRoot, "b-"));
+  const dir = mkdtempSync(path.join(buildRoot(), "b-"));
   try {
     for (const [name, src] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
@@ -54,6 +52,7 @@ export async function compileApp(files: Record<string, string>, opts: { typechec
       name: "platform-imports",
       setup(b) {
         b.onResolve({ filter: /^[^./]/ }, (args) => {
+          if (args.kind === "entry-point") return undefined; // on Windows the entry's absolute path (C:/…) also matches this filter
           if (allowed.has(args.path)) return { path: args.path, namespace: "rt" };
           return { errors: [{ text: `Import "${args.path}" is not available in mini apps. Allowed: ${[...ALLOWED_PACKAGES].join(", ")}, @/components/ui/<shadcn component>.` }] };
         });
@@ -98,6 +97,27 @@ export async function compileApp(files: Record<string, string>, opts: { typechec
 }
 
 /**
+ * Where app sources are written for a build. Normally inside the project, so bare imports ("react", "recharts") resolve
+ * to the platform's node_modules for typechecking. Serverless hosts (Vercel) have a read-only project folder, so there
+ * we build under the temp folder and link the platform's node_modules next to the builds, which resolves the same way.
+ */
+let buildRootDir: string | null = null;
+function buildRoot() {
+  if (buildRootDir) return buildRootDir;
+  const inProject = path.join(ROOT, ".miniapp-builds");
+  if (!process.env.VERCEL) {
+    try { mkdirSync(inProject, { recursive: true }); return (buildRootDir = inProject); } catch { /* read-only: fall through to temp */ }
+  }
+  const tmp = path.join(os.tmpdir(), "miniapp-builds");
+  mkdirSync(tmp, { recursive: true });
+  const link = path.join(tmp, "node_modules");
+  if (!existsSync(link)) {
+    try { symlinkSync(path.join(ROOT, "node_modules"), link, "dir"); } catch (e) { if (!existsSync(link)) throw e; /* another request made it first */ }
+  }
+  return (buildRootDir = tmp);
+}
+
+/**
  * Early, readable feedback for the agent when generated code reaches for things the sandbox blocks anyway.
  * This is not the security boundary (the iframe sandbox, CSP and the gateway are); it stops broken apps before preview.
  */
@@ -123,7 +143,7 @@ function lint(files: Record<string, string>): string[] {
 
 function fmtLoc(dir: string, loc?: { file: string; line: number; lineText?: string }) {
   if (!loc) return "";
-  return `${path.relative(dir, path.resolve(loc.file))}:${loc.line}: `;
+  return `${path.relative(dir, path.resolve(loc.file)).replace(/\\/g, "/")}:${loc.line}: `;
 }
 
 let sdkTypesPath: string | null = null;
@@ -139,10 +159,12 @@ function typecheck(dir: string, names: string[]): string[] {
   const roots = [...names.map((n) => path.join(dir, n)), sdkTypesPath];
   const host = ts.createCompilerHost(options);
   const program = ts.createProgram(roots, options, host);
-  const diags = ts.getPreEmitDiagnostics(program).filter((d) => d.file?.fileName.startsWith(dir));
+  // TypeScript reports file names with forward slashes on every OS; compare in that form so Windows doesn't drop every error.
+  const fwd = (x: string) => x.replace(/\\/g, "/");
+  const diags = ts.getPreEmitDiagnostics(program).filter((d) => d.file && fwd(d.file.fileName).startsWith(fwd(dir)));
   return diags.map((d) => {
     const { line } = d.file!.getLineAndCharacterOfPosition(d.start ?? 0);
-    return `${path.relative(dir, d.file!.fileName)}:${line + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`;
+    return `${fwd(path.relative(dir, d.file!.fileName))}:${line + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`;
   });
 }
 

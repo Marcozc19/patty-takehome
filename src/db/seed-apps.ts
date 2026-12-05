@@ -9,7 +9,7 @@ import postgres from "postgres";
 const sql = postgres(process.env.DATABASE_URL!, { max: 2, prepare: false });
 
 async function main() {
-  await sql`truncate apps, app_versions, app_audiences, app_records, app_settings, app_messages, connections, connection_calls,
+  await sql`truncate apps, app_versions, app_audiences, app_records, app_runs, app_settings, app_messages, connections, connection_calls,
     app_feedback, app_feedback_replies, app_requests, escalations, agent_events, build_sessions, app_notifications restart identity cascade`;
   console.log("Mini apps cleared. Build the first one from Apps → Build an app.");
   await sql.end();

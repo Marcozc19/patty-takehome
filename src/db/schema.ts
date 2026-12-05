@@ -245,18 +245,38 @@ export const appAudiences = pgTable("app_audiences", {
   locationId: integer("location_id").references(() => locations.id),
 });
 
-/** App-owned data: one shared, tenant-scoped document table (see design doc). */
-export const appRecords = pgTable("app_records", {
+/**
+ * App-owned data lives in `app_records`: one shared document table, partitioned by tenant (hash of tenant_id).
+ * drizzle-kit can't describe a partitioned table, so it is not defined here: `scripts/migrate-app-records.ts` creates
+ * it (and converts an older, unpartitioned one), and `drizzle.config.ts` tells drizzle-kit to leave `app_records*` alone.
+ *   app_records(id, tenant_id, app_id, collection, location_id, data jsonb, created_by, created_at, updated_at)
+ *   primary key (tenant_id, id) · index (tenant_id, app_id, collection, location_id)
+ */
+
+/**
+ * Run history: one row each time someone opens an app (the sandboxed document is served). The gateway adds to
+ * `calls` / `errors` as the app works, so a run shows who used which version, with what inputs, and how it went.
+ */
+export const appRuns = pgTable("app_runs", {
   id: serial("id").primaryKey(),
   tenantId: integer("tenant_id").notNull().references(() => tenants.id),
   appId: integer("app_id").notNull().references(() => apps.id),
-  collection: text("collection").notNull(),
-  locationId: integer("location_id").references(() => locations.id), // null = brand-level record
-  data: jsonb("data").notNull(),
-  createdBy: integer("created_by").notNull().references(() => users.id),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("app_records_scope_idx").on(t.tenantId, t.appId, t.collection, t.locationId)]);
+  versionId: integer("version_id").notNull().references(() => appVersions.id),
+  /** Whose permissions the run used (for "View as", the person being viewed as). */
+  userId: integer("user_id").notNull().references(() => users.id),
+  /** Who was actually at the screen. */
+  actorId: integer("actor_id").notNull().references(() => users.id),
+  locationId: integer("location_id").references(() => locations.id), // the user's own restaurant; null for corporate
+  preview: boolean("preview").notNull().default(false), // a draft opened from the builder, not a published app
+  inputs: jsonb("inputs").$type<Record<string, unknown>>().notNull(),
+  /** Hash of the app token the run was opened with: how the gateway finds the run a call belongs to. */
+  tokenHash: text("token_hash").notNull(),
+  calls: integer("calls").notNull().default(0),
+  errors: integer("errors").notNull().default(0),
+  lastError: text("last_error"),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  lastCallAt: timestamp("last_call_at", { withTimezone: true }),
+}, (t) => [index("app_runs_app_idx").on(t.tenantId, t.appId, t.startedAt), index("app_runs_token_idx").on(t.tokenHash)]);
 
 /** Builder-editable settings: brand defaults (location null) + per-location overrides. */
 export const appSettings = pgTable("app_settings", {
@@ -291,6 +311,15 @@ export const connections = pgTable("connections", {
   createdBy: integer("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** What the web_menus connection last read for a restaurant (kept 7 days), so apps don't re-read a website on every open. */
+export const webMenuCache = pgTable("web_menu_cache", {
+  id: serial("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  placeId: text("place_id").notNull(),
+  result: jsonb("result").notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("web_menu_cache_place_idx").on(t.tenantId, t.placeId)]);
 
 export const connectionCalls = pgTable("connection_calls", {
   id: serial("id").primaryKey(),
@@ -361,7 +390,8 @@ export const escalations = pgTable("escalations", {
   needed: jsonb("needed"),
   turns: integer("turns").notNull().default(0),
   tokensUsed: integer("tokens_used").notNull().default(0),
-  status: text("status").notNull().default("open"), // open | in_progress | resolved | wont_fix
+  // draft (ticket card shown, builder hasn't sent it) | dismissed (builder chose not to send) | open | in_progress | resolved | wont_fix
+  status: text("status").notNull().default("open"),
   resolutionNote: text("resolution_note"),
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -386,6 +416,8 @@ export const buildSessions = pgTable("build_sessions", {
   buildFailStreak: integer("build_fail_streak").notNull().default(0),
   lastErrorSig: text("last_error_sig"),
   turnsSincePreview: integer("turns_since_preview").notNull().default(0),
+  /** Run lock: one request works on a session at a time, across server instances. Expires on its own if the function is killed. */
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("build_sessions_app_idx").on(t.appId)]);

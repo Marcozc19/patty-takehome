@@ -9,7 +9,7 @@ const sql = postgres(process.env.DATABASE_URL!, { max: 1, prepare: false });
   if (mode === "cleanup") {
     const ids = (await sql`select id from apps where slug = 'sandbox-probe'`).map((r) => r.id);
     if (ids.length) {
-      await sql`delete from app_records where app_id in ${sql(ids)}`; await sql`delete from app_audiences where app_id in ${sql(ids)}`;
+      await sql`delete from app_records where app_id in ${sql(ids)}`; await sql`delete from app_runs where app_id in ${sql(ids)}`; await sql`delete from app_audiences where app_id in ${sql(ids)}`;
       await sql`update apps set published_version_id = null where id in ${sql(ids)}`; await sql`delete from app_versions where app_id in ${sql(ids)}`;
       await sql`delete from app_notifications where app_id in ${sql(ids)}`; await sql`delete from apps where id in ${sql(ids)}`;
     }

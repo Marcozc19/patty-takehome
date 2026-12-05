@@ -7,6 +7,8 @@ import { PROVIDERS, getConnection, managedAvailable } from "@/server/apps/connec
 import { PageHeader, Section } from "@/components/platform";
 import { AppIcon } from "@/components/app-icon";
 import { ConnectCard } from "@/components/apps/connect-card";
+import { DeleteAppButton } from "@/components/apps/delete-app-button";
+import { DeleteUnbuiltDraftsButton } from "@/components/apps/delete-unbuilt-drafts-button";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +21,7 @@ export default async function AppsPage() {
   const isCorp = ctx.role === "corporate";
   const published = apps.filter((a) => a.status === "published");
   const drafts = apps.filter((a) => a.status !== "published");
-  const connections = isCorp ? await Promise.all(Object.entries(PROVIDERS).map(async ([id, p]) => ({ id, label: p.label, conn: await getConnection(ctx.tenantId, id), managed: managedAvailable(id) }))) : [];
+  const connections = isCorp ? await Promise.all(Object.entries(PROVIDERS).filter(([, p]) => p.keyOwner === "client").map(async ([id, p]) => ({ id, label: p.label, conn: await getConnection(ctx.tenantId, id), managed: managedAvailable(id) }))) : [];
   const requests = isCorp ? await sql`select r.id, r.title, r.body, r.created_at, u.name, l.name as location from app_requests r join users u on u.id = r.user_id left join locations l on l.id = r.location_id where r.tenant_id = ${ctx.tenantId} and r.status = 'open' order by r.created_at desc limit 10` : [];
 
   return (
@@ -36,14 +38,18 @@ export default async function AppsPage() {
 
       {isCorp && drafts.length > 0 && (
         <>
-          <h2 className="mt-9 mb-3 text-[15px] font-semibold">Drafts</h2>
+          <div className="mt-9 mb-3 flex items-center gap-3">
+            <h2 className="text-[15px] font-semibold">Drafts</h2>
+            <DeleteUnbuiltDraftsButton />
+          </div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{drafts.map((a) => <AppCard key={a.id} app={a} isCorp />)}</div>
         </>
       )}
 
       {isCorp && (
         <div className="mt-9 grid gap-5 lg:grid-cols-2">
-          <Section title="Connected services" description="Keys are added from the builder when an app needs one. Shared by all apps.">
+          <Section title="Connected services" description="Keys are added from the builder when an app needs one. Shared by all apps."
+            aside={<Link href="/settings" className="text-[13px] text-brand hover:underline">Manage in Settings</Link>}>
             <div className="flex flex-col gap-3 p-4">
               {connections.map((c) => (
                 <ConnectCard key={c.id} collapsed provider={c.id} label={c.label} managedAvailable={c.managed} connected={Boolean(c.conn)} last4={c.conn?.secret_last4 ?? null} />
@@ -88,6 +94,7 @@ function AppCard({ app: a, isCorp }: { app: Awaited<ReturnType<typeof listAppsFo
       <div className="mt-4 flex gap-2 pt-1">
         {live && <Button asChild size="sm" className="bg-brand text-white hover:bg-brand/90"><Link href={`/apps/${a.id}`}>Use</Link></Button>}
         {isCorp && <Button asChild size="sm" variant="outline"><Link href={`/apps/${a.id}/build`}><Pencil size={14} /> {live ? "Edit" : "Open builder"}</Link></Button>}
+        {isCorp && <DeleteAppButton appId={a.id} name={a.name} published={live} />}
       </div>
     </Card>
   );

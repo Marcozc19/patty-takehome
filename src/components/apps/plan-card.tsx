@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { ClipboardList, Check } from "lucide-react";
+import { ClipboardList, Check, ChevronRight } from "lucide-react";
 import type { Manifest } from "@/server/apps/manifest";
 import { RESOURCE_LABEL, PROVIDER_LABEL, opensDirect } from "@/server/apps/manifest";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,8 @@ function describeAccess(a: Manifest["collections"][number]["access"] | undefined
   const parts = [one("corporate:", a.corporate), one("GMs:", a.gm)];
   if (a.agm) parts.push(one("assistant GMs:", a.agm));
   if (a.kitchen_manager) parts.push(one("kitchen managers:", a.kitchen_manager));
-  const locked = Object.entries(a.restrictedFields).map(([f, r]) => `only ${r.roles.join(" / ")} can set "${f}"`);
+  const who: Record<string, string> = { corporate: "corporate", gm: "GMs", agm: "assistant GMs", kitchen_manager: "kitchen managers" };
+  const locked = Object.entries(a.restrictedFields).map(([f, r]) => `only ${r.roles.map((x) => who[x] ?? x).join(" and ")} can set the ${humanize(f)}`);
   return [...parts, ...locked].join("; ");
 }
 
@@ -36,14 +37,23 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
   const [changing, setChanging] = useState(false);
   const [text, setText] = useState("");
   const pending = status === "pending";
+  // What the builder signs off on, in their terms: what it is, what people put in, what they get, and who sees what.
   const rows: [string, React.ReactNode][] = [
-    ["What it does", <>{m.summary}<ul className="mt-1 list-disc pl-4 text-ink-2">{m.about.youGet.map((x) => <li key={x}>{x}</li>)}</ul></>],
-    ["When opened", !m.inputs.length ? "Goes straight to results."
-      : opensDirect(m) ? "Goes straight to results for the person's own restaurant and the current period. The choices below show as filters they can change."
-      : "Asks the questions below first, already filled in with sensible defaults."],
-    [opensDirect(m) ? "Filters" : "People fill in", m.inputs.length ? (
-      <ul className="space-y-0.5">{m.inputs.map((i) => <li key={i.key}>{i.label} <span className="text-ink-3">({INPUT_KIND[i.type]}{i.required ? "" : ", optional"}{i.type === "location" && i.allowCustomCoordinates ? ", corporate can also enter coordinates" : ""})</span></li>)}</ul>
-    ) : "Nothing"],
+    ["What it does", m.summary],
+    ["You choose", m.inputs.length ? (
+      <>
+        <ul className="space-y-0.5">{m.inputs.map((i) => <li key={i.key}>{i.label} <span className="text-ink-3">({INPUT_KIND[i.type]}{i.required ? "" : ", optional"}{i.type === "location" && i.allowCustomCoordinates ? ", corporate can also enter another address" : ""})</span></li>)}</ul>
+        <p className="mt-1 text-ink-3">{opensDirect(m) ? "Opens straight to results for the person's own restaurant and the current period; these show as filters." : "Asked before the app opens, already filled in with sensible defaults."}</p>
+      </>
+    ) : "Nothing. It opens straight to results."],
+    ["You get", <ul key="get" className="list-disc space-y-0.5 pl-4">{m.about.youGet.map((x) => <li key={x}>{x}</li>)}</ul>],
+    ["Corporate", m.roles.corporate],
+    ["GMs", m.roles.gm],
+    ...(m.roles.agm ? [["Assistant GMs", m.roles.agm] as [string, React.ReactNode]] : []),
+    ...(m.roles.kitchen_manager ? [["Kitchen managers", m.roles.kitchen_manager] as [string, React.ReactNode]] : []),
+  ];
+  // The technical side of the same plan (what the gateway enforces). Folded away: most builders never need it.
+  const details: [string, React.ReactNode][] = [
     ["Reads", ["Locations", ...m.data.map((d) => RESOURCE_LABEL[d])].join(", ")],
     ["Saves", m.collections.length ? (
       <ul className="space-y-0.5">{m.collections.map((c) => <li key={c.name}>{c.description || c.name} <span className="text-ink-3">({describeAccess(c.access)})</span></li>)}</ul>
@@ -53,10 +63,6 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
       <ul key="ai" className="space-y-0.5">{m.aiOutputs.map((o) => <li key={o.name}>{o.description} <span className="text-ink-3">(always the same sections: {Object.keys((o.schema as { properties?: object }).properties ?? {}).map(humanize).join(", ")})</span></li>)}</ul>
     )] as [string, React.ReactNode]] : []),
     ["Rules you set", m.settings.length ? m.settings.map((s) => s.label).join(", ") : "None"],
-    ["Corporate", m.roles.corporate],
-    ["GMs", m.roles.gm],
-    ...(m.roles.agm ? [["Assistant GMs", m.roles.agm] as [string, React.ReactNode]] : []),
-    ...(m.roles.kitchen_manager ? [["Kitchen managers", m.roles.kitchen_manager] as [string, React.ReactNode]] : []),
   ];
   return (
     <div className="rounded-lg border border-border bg-card">
@@ -65,9 +71,17 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
         <span className="text-[13px] font-medium">{revision ? "Updated plan" : "Plan"}: {m.name}</span>
         <span className="ml-auto text-xs text-ink-3">{TYPE_LABEL[m.type]}</span>
       </div>
-      <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 px-4 py-3 text-[13px]">
+      <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
         {rows.map(([k, v]) => (<Fragment key={k}><dt className="text-ink-3">{k}</dt><dd>{v}</dd></Fragment>))}
       </dl>
+      <details className="group border-t border-rule-soft px-4 py-2.5 text-[13px]">
+        <summary className="flex cursor-pointer list-none items-center gap-1 text-xs text-ink-3 hover:text-ink-2 [&::-webkit-details-marker]:hidden">
+          <ChevronRight size={13} className="transition-transform group-open:rotate-90" /> Data and permissions
+        </summary>
+        <dl className="mt-2 grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2 [overflow-wrap:anywhere]">
+          {details.map(([k, v]) => (<Fragment key={k}><dt className="text-ink-3">{k}</dt><dd>{v}</dd></Fragment>))}
+        </dl>
+      </details>
       <div className="border-t border-rule-soft px-4 py-2.5">
         {status === "approved" && <p className="flex items-center gap-1.5 text-[13px] text-positive"><Check size={14} /> Approved</p>}
         {status === "changes_requested" && <p className="text-[13px] text-ink-2">You asked for changes{reply ? `: “${reply}”` : ""}</p>}

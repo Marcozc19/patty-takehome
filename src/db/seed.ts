@@ -36,7 +36,7 @@ const weighted = <T,>(entries: [T, number][]) => {
 
 // ── time helpers (America/Los_Angeles; DST ends 2026-11-01) ───────────────
 const TODAY = new Date("2026-12-05T00:00:00Z");
-const DAYS = 182;
+const DAYS = Number(process.env.SEED_DAYS ?? 182); // SEED_DAYS=63 is the smallest that still fills both 4-week periods
 const START = new Date(TODAY.getTime() - DAYS * 86400000);
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const laOffset = (day: string) => (day < "2026-11-01" ? "-07:00" : "-08:00");
@@ -197,11 +197,10 @@ async function main() {
 
     // ingredients
     const ingByName = new Map<string, { id: number; cost: number; category: string }>();
-    for (const [name, unit, cost, category] of brand.ingredients) {
-      const [r] = await sql`insert into ingredients (tenant_id, name, unit, cost_per_unit_cents, supplier_category)
-        values (${tenantId}, ${name}, ${unit}, ${cost}, ${category}) returning id`;
-      ingByName.set(name, { id: r.id, cost, category });
-    }
+    // Bulk inserts throughout: one round trip per table instead of one per row (matters on a remote database).
+    const ingRows = await sql`insert into ingredients ${sql(brand.ingredients.map(([name, unit, cost, category]) => (
+      { tenant_id: tenantId, name, unit, cost_per_unit_cents: cost, supplier_category: category })) as never)} returning id`;
+    brand.ingredients.forEach(([name, , cost, category], i) => ingByName.set(name, { id: ingRows[i].id, cost, category }));
     // suppliers
     const supplierByCat = new Map<string, number>();
     for (const [name, cat] of brand.suppliers) {
@@ -210,21 +209,24 @@ async function main() {
     }
     // menu + recipes
     const menu: { id: number; price: number; weight: number; recipe: [number, number][]; plateCost: number; name: string }[] = [];
-    for (const it of brand.menu) {
-      const [mi] = await sql`insert into menu_items (tenant_id, name, category, description, price_cents)
-        values (${tenantId}, ${it.name}, ${it.category}, ${it.desc}, ${it.price}) returning id`;
-      const [rc] = await sql`insert into recipes (tenant_id, menu_item_id, prep_notes) values (${tenantId}, ${mi.id}, ${it.prep}) returning id`;
+    const miRows = await sql`insert into menu_items ${sql(brand.menu.map((it) => (
+      { tenant_id: tenantId, name: it.name, category: it.category, description: it.desc, price_cents: it.price })) as never)} returning id`;
+    const rcRows = await sql`insert into recipes ${sql(brand.menu.map((it, i) => (
+      { tenant_id: tenantId, menu_item_id: miRows[i].id, prep_notes: it.prep })) as never)} returning id`;
+    const riRows: Record<string, unknown>[] = [];
+    brand.menu.forEach((it, i) => {
       const recipe: [number, number][] = [];
       let plateCost = 0;
       for (const [ingName, qty] of it.recipe) {
         const ing = ingByName.get(ingName);
         if (!ing) throw new Error(`Unknown ingredient ${ingName}`);
-        await sql`insert into recipe_ingredients (tenant_id, recipe_id, ingredient_id, quantity) values (${tenantId}, ${rc.id}, ${ing.id}, ${qty})`;
+        riRows.push({ tenant_id: tenantId, recipe_id: rcRows[i].id, ingredient_id: ing.id, quantity: qty });
         recipe.push([ing.id, qty]);
         plateCost += ing.cost * qty;
       }
-      menu.push({ id: mi.id, price: it.price, weight: it.weight, recipe, plateCost, name: it.name });
-    }
+      menu.push({ id: miRows[i].id, price: it.price, weight: it.weight, recipe, plateCost, name: it.name });
+    });
+    await sql`insert into recipe_ingredients ${sql(riRows as never)}`;
     const itemWeights = menu.map((m) => [m, m.weight] as [typeof m, number]);
     const ingCost = new Map([...ingByName.values()].map((v) => [v.id, v] as const));
 
@@ -241,15 +243,15 @@ async function main() {
       // employees
       const sfBump = loc.city === "San Francisco" ? 1.15 : 1;
       const staffPlan: [string, number, number][] = [["Shift Lead", 2, 2650], ["Line Cook", 6, 2350], ["Prep Cook", 2, 2150], ["Cashier", 5, 1950], ["Dishwasher", 1, 1900]];
-      const staff: { id: number; rate: number }[] = [];
+      const empRows: { tenant_id: number; location_id: number; name: string; role: string; hourly_rate_cents: number }[] = [];
       for (const [role, n, rate] of staffPlan) {
         for (let i = 0; i < n; i++) {
           const r = Math.round(rate * sfBump + int(-50, 75));
-          const [e] = await sql`insert into employees (tenant_id, location_id, name, role, hourly_rate_cents)
-            values (${tenantId}, ${locationId}, ${pick(FIRST) + " " + pick(LAST) + "."}, ${role}, ${r}) returning id`;
-          staff.push({ id: e.id, rate: r });
+          empRows.push({ tenant_id: tenantId, location_id: locationId, name: pick(FIRST) + " " + pick(LAST) + ".", role, hourly_rate_cents: r });
         }
       }
+      const empIds = await sql`insert into employees ${sql(empRows as never)} returning id`;
+      const staff: { id: number; rate: number }[] = empRows.map((e, i) => ({ id: empIds[i].id, rate: e.hourly_rate_cents }));
 
       // ── POS orders + labor, day by day ───────────────────────────────────
       const orderRows: Record<string, unknown>[] = [];
@@ -337,6 +339,8 @@ async function main() {
       // add next week's orders (placed this week, based on last full week usage)
       const upcomingWeek = ymd(addDays(new Date(lastWeek + "T00:00:00Z"), 7));
       weeklyUsage.set(upcomingWeek, weeklyUsage.get(weeks[weeks.length - 2])!);
+      const poRows: Record<string, unknown>[] = [];
+      const poLines: { ingredient_id: number; quantity: number; unit_cost_cents: number }[][] = [];
       for (const wk of [...weeks, upcomingWeek]) {
         const wkIdx = weeks.indexOf(wk);
         const weeksFromEnd = wkIdx === -1 ? -1 : weeks.length - 1 - wkIdx;
@@ -362,12 +366,14 @@ async function main() {
             return { ingredient_id: ingId, quantity: Math.round(qty * (1 + variance + between(-0.01, 0.015)) * 10) / 10, unit_cost_cents: Math.round(base * between(0.97, 1.04) * 100) / 100 };
           });
           const total = Math.round(lineRows.reduce((s, r) => s + r.quantity * r.unit_cost_cents, 0));
-          const [po] = await sql`insert into purchase_orders (tenant_id, location_id, supplier_id, ordered_at, expected_at, received_at, status, total_cents)
-            values (${tenantId}, ${locationId}, ${supplierByCat.get(cat)!}, ${orderedAt}, ${expectedAt},
-              ${status === "received" ? new Date(expectedAt.getTime() + int(0, 180) * 60000) : null}, ${status}, ${total}) returning id`;
-          await sql`insert into purchase_order_lines ${sql(lineRows.map((r) => ({ ...r, tenant_id: tenantId, purchase_order_id: po.id })) as never)}`;
+          poRows.push({ tenant_id: tenantId, location_id: locationId, supplier_id: supplierByCat.get(cat)!, ordered_at: orderedAt, expected_at: expectedAt,
+            received_at: status === "received" ? new Date(expectedAt.getTime() + int(0, 180) * 60000) : null, status, total_cents: total });
+          poLines.push(lineRows);
         }
       }
+      const poIds = await sql`insert into purchase_orders ${sql(poRows as never)} returning id`;
+      const allLines = poLines.flatMap((lines, i) => lines.map((r) => ({ ...r, tenant_id: tenantId, purchase_order_id: poIds[i].id })));
+      for (let i = 0; i < allLines.length; i += 4000) await sql`insert into purchase_order_lines ${sql(allLines.slice(i, i + 4000) as never)}`;
 
       // ── Reviews ─────────────────────────────────────────────────────────
       const reviewRows: Record<string, unknown>[] = [];

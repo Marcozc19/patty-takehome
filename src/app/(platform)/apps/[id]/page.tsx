@@ -11,6 +11,8 @@ import { decodeInputs, encodeInputs } from "@/lib/inputs-codec";
 import { AppFrame } from "@/components/app-frame";
 import { AppIcon } from "@/components/app-icon";
 import { AppAbout } from "@/components/app-about";
+import { AppRuns } from "@/components/app-runs";
+import { listAppRuns } from "@/server/apps/runs";
 import { RunForm } from "@/components/apps/run-form";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,6 +30,7 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
   if (!app) notFound();
   const period = await getPeriod();
   const settings = await getSettingsForDisplay(ctx, app.id, app.manifest);
+  const history = await listAppRuns(ctx, app.id);
   await sql`update app_notifications set seen_at = now() where user_id = ${ctx.user.id} and app_id = ${app.id} and kind = 'app_published' and seen_at is null`;
 
   const inputs = app.manifest.inputs;
@@ -88,6 +91,10 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
       <div className="mt-8">
         <h2 className="mb-2 text-xs font-medium text-ink-3">About this app</h2>
         <AppAbout manifest={app.manifest} settings={settings} role={ctx.role} dataThrough={period.asOf} />
+      </div>
+
+      <div className="mt-8">
+        <AppRuns runs={history.runs} total={history.total} manifest={app.manifest} everyone={ctx.role === "corporate"} />
       </div>
     </>
   );

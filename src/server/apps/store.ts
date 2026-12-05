@@ -6,9 +6,13 @@ import type { Manifest, CollectionAccess } from "./manifest";
 import { GatewayError } from "./resources";
 
 /**
- * App-owned data in the shared `app_records` table.
+ * App-owned data in the shared `app_records` table, partitioned by tenant (scripts/migrate-app-records.ts).
+ * Every statement here names the tenant, so Postgres only touches that tenant's partition.
  * Isolation: (tenant_id, app_id, collection) always come from the verified token, never the app.
  * Visibility mirrors the platform: GM → own location + brand-level records; corporate → all.
+ * Test runs (the builder's preview): everything saved is marked `test`. A test run sees real and test records and
+ * may only change test ones; the published app never sees test records. So a builder can try every role's saves
+ * without anything reaching the team, and the test data can be cleared in one go (clearTestRecords).
  */
 const ajv = new Ajv({ allErrors: true, strict: false });
 const validators = new Map<string, ValidateFunction>();
@@ -32,7 +36,7 @@ function check(v: ValidateFunction, data: unknown) {
 const MAX_RECORDS_PER_COLLECTION = 10_000;
 const MAX_RECORD_BYTES = 20_000;
 
-type Scope = { ctx: Ctx; appId: number; versionKey: string; manifest: Manifest };
+type Scope = { ctx: Ctx; appId: number; versionKey: string; manifest: Manifest; /** true in the builder's preview */ test?: boolean };
 
 const shape = (r: Record<string, unknown>) => ({
   ...(r.data as object), id: r.id, locationId: r.location_id, createdById: r.created_by, createdByName: r.created_by_name,
@@ -57,11 +61,12 @@ function requireWrite(s: Scope, level: "none" | "own" | "all", record: { created
   if (level === "own" && record.created_by !== s.ctx.user.id) throw new GatewayError(`You can only ${verb} records you created.`);
 }
 
-async function visibleRecord({ ctx, appId }: Scope, collection: string, id: number) {
+async function visibleRecord({ ctx, appId, test }: Scope, collection: string, id: number) {
   const [r] = await sql`
     select * from app_records where id = ${id} and tenant_id = ${ctx.tenantId} and app_id = ${appId} and collection = ${collection}
       and (location_id is null or location_id in ${sql(ctx.locationIds)})`;
-  if (!r) throw new GatewayError("Record not found.");
+  if (!r || (r.test && !test)) throw new GatewayError("Record not found.");
+  if (test && !r.test) throw new GatewayError("This is a real record, so a test run can't change it. Add a test record and change that one instead.");
   if (r.location_id === null && ctx.role !== "corporate") throw new GatewayError("Only corporate can change brand-level records.");
   return r;
 }
@@ -74,6 +79,7 @@ export const store = {
       select r.*, u.name as created_by_name from app_records r join users u on u.id = r.created_by
       where r.tenant_id = ${s.ctx.tenantId} and r.app_id = ${s.appId} and r.collection = ${p.collection}
         and (${p.locationId !== undefined ? sql`false` : sql`r.location_id is null`} or r.location_id in ${sql(ids.length ? ids : [-1])})
+        ${s.test ? sql`` : sql`and r.test = false`}
         ${p.where && Object.keys(p.where).length ? sql`and r.data @> ${JSON.stringify(p.where)}::jsonb` : sql``}
       order by r.created_at desc limit ${Math.min(Number(p.limit ?? 500), 1000)}`;
     return rows.map(shape);
@@ -102,8 +108,8 @@ export const store = {
     const [{ n }] = await sql`select count(*)::int as n from app_records where tenant_id = ${s.ctx.tenantId} and app_id = ${s.appId} and collection = ${p.collection}`;
     if (n >= MAX_RECORDS_PER_COLLECTION) throw new GatewayError("This collection is full (10,000 records).");
     const [r] = await sql`
-      insert into app_records (tenant_id, app_id, collection, location_id, data, created_by)
-      values (${s.ctx.tenantId}, ${s.appId}, ${p.collection}, ${locationId}, ${JSON.stringify(p.data)}::jsonb, ${s.ctx.user.id})
+      insert into app_records (tenant_id, app_id, collection, location_id, data, created_by, test)
+      values (${s.ctx.tenantId}, ${s.appId}, ${p.collection}, ${locationId}, ${JSON.stringify(p.data)}::jsonb, ${s.ctx.user.id}, ${Boolean(s.test)})
       returning *, ${s.ctx.user.name}::text as created_by_name`;
     return shape(r);
   },
@@ -120,7 +126,7 @@ export const store = {
     const next = { ...(r.data as object), ...p.patch };
     check(v, next);
     const [u] = await sql`
-      update app_records set data = ${JSON.stringify(next)}::jsonb, updated_at = now() where id = ${r.id}
+      update app_records set data = ${JSON.stringify(next)}::jsonb, updated_at = now() where id = ${r.id} and tenant_id = ${s.ctx.tenantId}
       returning *, (select name from users where id = app_records.created_by) as created_by_name`;
     return shape(u);
   },
@@ -129,10 +135,20 @@ export const store = {
     validator(s.versionKey, s.manifest, p.collection);
     const r = await visibleRecord(s, p.collection, Number(p.id));
     requireWrite(s, accessFor(s, p.collection).rule.remove, r as never, "delete");
-    await sql`delete from app_records where id = ${r.id}`;
+    await sql`delete from app_records where id = ${r.id} and tenant_id = ${s.ctx.tenantId}`;
     return null;
   },
 };
+
+/** Test data saved from the builder's preview: how much there is, and removing it. */
+export async function countTestRecords(tenantId: number, appId: number) {
+  const [{ n }] = await sql`select count(*)::int as n from app_records where tenant_id = ${tenantId} and app_id = ${appId} and test`;
+  return n as number;
+}
+export async function clearTestRecords(tenantId: number, appId: number) {
+  const rows = await sql`delete from app_records where tenant_id = ${tenantId} and app_id = ${appId} and test returning id`;
+  return rows.length;
+}
 
 /** Settings: manifest defaults ← brand values ← per-location overrides (only for perLocation settings). */
 export async function resolveSettings(ctx: Ctx, appId: number, manifest: Manifest) {

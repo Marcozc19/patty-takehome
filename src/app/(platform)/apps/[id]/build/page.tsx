@@ -29,7 +29,9 @@ export default async function BuildPage({ params, searchParams }: { params: Prom
     return { provider: pid, label: p.label, connected: Boolean(c), last4: (c?.secret_last4 as string) ?? null, managedAvailable: managedAvailable(pid) };
   }));
   const users = await sql`select id, name, title, role from users where tenant_id = ${ctx.tenantId} order by role desc, id`;
-  const [settingsRow] = await sql`select values from app_settings where app_id = ${app.id} and location_id is null`;
+  const settingsRows = await sql`select location_id, values from app_settings where tenant_id = ${ctx.tenantId} and app_id = ${app.id}`;
+  const settingsRow = settingsRows.find((r) => r.location_id === null);
+  const settingsOverrides = Object.fromEntries(settingsRows.filter((r) => r.location_id !== null).map((r) => [String(r.location_id), r.values as Record<string, unknown>]));
 
   return (
     <Builder
@@ -41,6 +43,7 @@ export default async function BuildPage({ params, searchParams }: { params: Prom
       manifest={manifest}
       inputDefaults={manifest ? inputDefaults(ctx, manifest, period.asOf) : {}}
       settingsValues={(settingsRow?.values as Record<string, unknown>) ?? {}}
+      settingsOverrides={settingsOverrides}
       connections={connections}
       users={users.map((u) => ({ id: u.id as number, name: u.name as string, title: u.title as string, role: u.role as string }))}
       me={ctx.user.id}

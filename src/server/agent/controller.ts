@@ -10,7 +10,8 @@ import { RESOURCES } from "../apps/manifest";
 import { PROVIDERS } from "../apps/connections";
 import { systemPrompt } from "./prompt";
 import { TOOL_DEFS, runTool, isBlocking, type Emit } from "./tools";
-import { latestSession, createSession, saveSession, logEvent, updateEvent, recentEvents, type Session } from "./session";
+import { notifyTeam, supersedeDrafts } from "./tickets";
+import { latestSession, createSession, saveSession, acquireLock, releaseLock, logEvent, updateEvent, recentEvents, type Session } from "./session";
 
 /**
  * Session controller (plain code, not an LLM): owns state, budgets, the event log and hand-offs.
@@ -33,7 +34,16 @@ export type Send = (e: { type: string; id?: number; payload: Record<string, unkn
 const MAX_SESSION_TURNS = 80;
 const MAX_SESSION_TOKENS = 2_500_000;
 const MAX_TURNS_PER_REQUEST = 30;
-const MAX_REQUEST_MS = 6 * 60_000;
+/**
+ * Time budget for one HTTP request. The host stops the function at REQUEST_LIMIT_MS (the route's maxDuration; 300 s on
+ * Vercel Hobby), so a long build is spread over several requests: no new model turn starts after NEW_TURN_CUTOFF_MS, a
+ * turn still running at TURN_DEADLINE_MS is stopped, and in both cases the request ends with `done { resume: true }` so
+ * the builder page sends Continue by itself. The session is saved before every turn, so even a hard kill loses one turn at most.
+ */
+export const REQUEST_LIMIT_MS = 300_000;
+// The two env overrides exist to exercise pause-and-resume locally with short limits (e.g. 20 and 45).
+const NEW_TURN_CUTOFF_MS = Number(process.env.AGENT_TURN_CUTOFF_S) * 1000 || 170_000;
+const TURN_DEADLINE_MS = Number(process.env.AGENT_TURN_DEADLINE_S) * 1000 || 275_000;
 const MAX_BUILD_FAILS = 5; // "up to 5 fix attempts → escalate"
 const SOFT_BUILD_FAILS = 3;
 const SOFT_NO_PREVIEW = 8, HARD_NO_PREVIEW = 14;
@@ -45,17 +55,20 @@ const MAX_AUTO_FIXES = 2; // preview crashed → automatic fix attempts
  */
 const FRUSTRATED = /\b(this|it) (still )?(isn'?t|is not|doesn'?t|does not) work(ing)?\b(?! (on|in|when|if|for|with))|nothing works|still broken|useless|frustrat|give up|giving up|this sucks|waste of (my )?time|fed up/i;
 
-const running = new Set<number>();
+/** Per-request run state: when the request started, and whether it stopped only because it ran out of time. */
+type Run = { t0: number; resume: boolean };
 
 export async function runAgent(ctx: Ctx, appId: number, action: Action, send: Send) {
   if (ctx.role !== "corporate") throw new Error("Only corporate can build apps.");
+  const run: Run = { t0: Date.now(), resume: false };
   let session = await latestSession(ctx.tenantId, appId);
   if (!session) session = await createSession(ctx.tenantId, appId, ctx.user.id);
-  if (running.has(session.id)) {
-    send({ type: "error", payload: { message: "The builder is already working on this app. Wait for it to finish." } });
+  if (!(await acquireLock(session.id, REQUEST_LIMIT_MS))) {
+    send({ type: "done", payload: { state: session.state, locked: true } });
     return;
   }
-  running.add(session.id);
+  // Read again now that we hold the lock: an earlier request may have saved between our read and the lock.
+  session = (await latestSession(ctx.tenantId, appId)) ?? session;
   const s = session;
   const emit: Emit = async (type, payload) => {
     const r = await logEvent(s.id, type, payload);
@@ -63,14 +76,14 @@ export async function runAgent(ctx: Ctx, appId: number, action: Action, send: Se
     return r;
   };
   try {
-    await handle(ctx, s, action, emit, send);
+    await handle(ctx, s, action, emit, send, run);
   } catch (e) {
     console.error("[agent]", e);
     await emit("error", { message: friendlyError(e) });
   } finally {
     await saveSession(s);
-    running.delete(s.id);
-    send({ type: "done", payload: { state: s.state } });
+    await releaseLock(s.id);
+    send({ type: "done", payload: { state: s.state, resume: run.resume } });
   }
 }
 
@@ -79,10 +92,11 @@ function friendlyError(e: unknown): string {
   if (/OPENAI_API_KEY/.test(msg)) return "The app builder isn't set up yet: add OPENAI_API_KEY to .env and restart.";
   if (/401|invalid api key|Incorrect API key/i.test(msg)) return "OpenAI rejected the API key. Check OPENAI_API_KEY in .env.";
   if (/429|rate limit/i.test(msg)) return "OpenAI is rate-limiting us. Wait a minute and press Continue.";
-  return `Something went wrong while building: ${msg.slice(0, 200)}. Press Continue to retry.`;
+  // The raw error (file paths, stack text) is in the server log; the builder only needs to know what to do next.
+  return "Something went wrong on our side while building. Press Continue to try again; if it keeps happening, ask for a person and the Patty team will take a look.";
 }
 
-async function handle(ctx: Ctx, s: Session, action: Action, emit: Emit, send: Send) {
+async function handle(ctx: Ctx, s: Session, action: Action, emit: Emit, send: Send, run: Run) {
   if (!aiConfigured()) {
     await emit("error", { message: "The app builder isn't set up yet: add OPENAI_API_KEY to .env and restart the server." });
     return;
@@ -143,11 +157,12 @@ async function handle(ctx: Ctx, s: Session, action: Action, emit: Emit, send: Se
     input = [{ role: "developer", content: `Render check: the preview crashed while rendering with this error: ${action.message.slice(0, 1500)}. Fix it and build again.` }];
   } else if (action.kind === "continue") {
     if (p.waiting) { await emit("notice", { text: "Waiting for your answer above." }); return; }
-    input = [{ role: "developer", content: "Continue where you left off. If the app isn't building yet, finish it and call build." }];
+    // Resuming a paused or interrupted request just sends what was left unsent; only a cold Continue needs a nudge.
+    input = p.pendingInput?.length ? [] : [{ role: "developer", content: "Continue where you left off. If the app isn't building yet, finish it and call build." }];
   }
   if (action.kind !== "preview_error") p.autoFixes = 0;
 
-  await loop(ctx, s, input, emit, send);
+  await loop(ctx, s, input, emit, send, run);
 }
 
 /** Mark a plan/question card as settled in the log so the chat shows its final state after a reload. */
@@ -184,10 +199,10 @@ async function intake(ctx: Ctx, s: Session, text: string, emit: Emit): Promise<{
   try {
     r = await fastJson<Intake>({
       name: "intake",
-      system: `You screen requests for a restaurant platform's mini-app builder. A mini app is a small React tool (one screen) that can: read the organization's platform data (read-only resources: ${RESOURCES.join(", ")}), store its own records (simple collections), call these outside services through a proxy: ${Object.keys(PROVIDERS).join(", ")} (Google Places: nearby restaurants, ratings, price level), and call an AI text model. It cannot: write to core platform data (orders, menus, purchase orders, schedules, payroll), run server code or scheduled/background jobs, call services not in the list (e.g. Toast POS, Yelp API, payroll systems), send emails/SMS, or be a large system.
+      system: `You screen requests for a restaurant platform's mini-app builder. A mini app is a small React tool (one screen) that can: read the organization's platform data (read-only resources: ${RESOURCES.join(", ")}), store its own records (simple collections), call these outside services through a proxy: ${Object.entries(PROVIDERS).map(([id, p]) => `${id} (${p.description})`).join("; ")}, and call an AI text model. It cannot: write to core platform data (orders, menus, purchase orders, schedules, payroll), run server code or scheduled/background jobs, call services not in the list (e.g. Toast POS, Yelp API, payroll systems), send emails/SMS, or be a large system.
 Classify the request:
 - fits: can be built with the above.
-- missing_connection: needs an outside service not in the list (put it in needs_connections). A partial version may still be buildable.
+- missing_connection: needs an outside service that is NOT in the list above (put it in needs_connections). A service in the list is never missing, even if it isn't connected yet or needs another listed service: the builder connects those during the build, so that request fits. A partial version may still be buildable.
 - missing_resource: needs platform data not in the resources (put it in needs_resources).
 - needs_write_access: needs writes to core data or server/scheduled code.
 - not_a_mini_app: an unreasonable request that gets rejected outright: not a restaurant tool at all, or far too large to be one small tool (e.g. "build a version of Linux", "build a full POS", "write my essay"). Use this only when the request is clearly off; a real restaurant tool that is merely missing a service or data is one of the classes above.
@@ -208,6 +223,10 @@ reason: one plain sentence addressed to the requester. smaller_alternative: one 
     console.warn("[agent] intake classifier failed, proceeding", e);
     return { proceed: true, note: "Intake check unavailable; judge scope yourself." };
   }
+  // Guard against a false alarm: if everything it calls "missing" is in fact in our catalog, the request fits.
+  if (r.fit === "missing_connection" && r.needs_connections.length && r.needs_connections.every(inCatalog)) {
+    r = { ...r, fit: "fits", needs_connections: [], smaller_alternative: "" };
+  }
   await logEvent(s.id, "intake_result", { ...r, request: text });
   if (r.fit === "fits") { s.state = "clarifying"; return { proceed: true, note: "Intake: fits the mini-app contract." }; }
 
@@ -220,23 +239,41 @@ reason: one plain sentence addressed to the requester. smaller_alternative: one 
     s.userRequest = ""; // the rejected text is not this app's request
     return { proceed: false, note: "" };
   }
-  // Partly buildable: log the gap for the Patty team, then build what's possible.
+  // Partly buildable: show the builder a ticket about the gap (sent to the Patty team only if they choose), then build what's possible.
   const trigger = r.fit === "needs_write_access" ? "needs_write_access" : r.fit;
   const needed = r.fit === "missing_connection" ? { connections: r.needs_connections } : r.fit === "missing_resource" ? { resources: r.needs_resources } : { write_access: true };
-  await writeEscalation(ctx, s, { trigger, severity: r.fit === "needs_write_access" ? "medium" : "low", problemSummary: `Intake: ${r.reason}`, needed });
-  await emit("intake", { fit: r.fit, reason: r.reason, alternative: r.smaller_alternative });
+  const severity = r.fit === "needs_write_access" ? "medium" : "low";
+  await supersedeDrafts(s.id);
+  const id = await writeEscalation(ctx, s, { trigger, severity, problemSummary: r.reason, needed }, "draft");
+  await emit("escalation", {
+    id, trigger, severity, status: "draft", wants: text, blocker: r.reason,
+    needed: r.fit === "missing_connection" ? r.needs_connections.join(", ") : r.fit === "missing_resource" ? r.needs_resources.join(", ") : "A way to change core platform data or run scheduled work",
+    message: "Part of this needs something the platform doesn't offer yet, so I've written up a ticket asking the Patty team for it. I'll build what's possible in the meantime.",
+  });
   s.state = "clarifying";
   return {
     proceed: true,
-    note: `Intake check: ${r.fit}. ${r.reason} The Patty team has been notified about the missing piece. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that the team was notified.`,
+    note: `Intake check: ${r.fit}. ${r.reason} The builder now sees a help ticket about the missing piece and chooses whether to send it to the Patty team; it has not been sent. Build the closest version that IS possible (${r.smaller_alternative || "read-only / available data only"}), and tell the builder plainly what's left out and that they can send the ticket above to ask the team for it.`,
   };
 }
 
+/** Does this service name (as the classifier wrote it) refer to a connection we offer? */
+function inCatalog(name: string) {
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const n = norm(name);
+  if (n.length < 3) return false;
+  return Object.entries(PROVIDERS).some(([id, p]) => {
+    const names = [norm(id), norm(p.label), norm(p.label.split("(")[0])];
+    return names.some((x) => x.includes(n) || n.includes(x));
+  });
+}
+
 // ── Builder agent loop ───────────────────────────────────────────────────
-async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit, send: Send) {
+async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit, send: Send, run: Run) {
   const p = s.pending;
+  // Tool outputs owed to the model go first: a closed card, then whatever a paused or killed request left unsent.
+  if (p.pendingInput) { input = [...p.pendingInput, ...input]; p.pendingInput = undefined; }
   if (p.closing) { input = [...p.closing, ...input]; p.closing = undefined; }
-  const started = Date.now();
   if (s.state === "intake") s.state = "clarifying";
 
   for (let i = 0; i < MAX_TURNS_PER_REQUEST; i++) {
@@ -244,27 +281,54 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
       await escalate(ctx, s, emit, { trigger: "budget_exceeded", severity: "medium" }, input);
       return;
     }
-    if (Date.now() - started > MAX_REQUEST_MS) {
-      await emit("notice", { text: "Paused to check in. Press Continue to keep going." });
+    if (Date.now() - run.t0 > NEW_TURN_CUTOFF_MS) {
+      // Out of time for this request: stop here and let the page continue in a new one.
       p.pendingInput = input;
+      run.resume = true;
       return;
     }
-    if (p.pendingInput) { input = [...p.pendingInput, ...input]; p.pendingInput = undefined; }
+    // Checkpoint: files, counters and exactly what the next model call will send. If the function dies during the
+    // turn, the next request repeats this turn from here instead of losing the build.
+    p.pendingInput = input;
+    await saveSession(s);
 
-    const stream = openai().responses.stream({
-      model: AGENT_MODEL,
-      instructions: systemPrompt(),
-      input,
-      previous_response_id: p.previousResponseId,
-      tools: TOOL_DEFS,
-      parallel_tool_calls: true,
-      reasoning: { effort: "medium" },
-      max_output_tokens: 32_000,
-      store: true, // needed for previous_response_id chaining across HTTP requests
-    });
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), Math.max(10_000, TURN_DEADLINE_MS - (Date.now() - run.t0)));
     let streamedText = "";
-    stream.on("response.output_text.delta", (e) => { streamedText += e.delta; send({ type: "text_delta", payload: { delta: e.delta } }); });
-    const res = await stream.finalResponse();
+    let res;
+    try {
+      const stream = openai().responses.stream({
+        model: AGENT_MODEL,
+        instructions: systemPrompt(),
+        input,
+        previous_response_id: p.previousResponseId,
+        tools: TOOL_DEFS,
+        parallel_tool_calls: true,
+        reasoning: { effort: "medium" },
+        max_output_tokens: 32_000,
+        store: true, // needed for previous_response_id chaining across HTTP requests
+      }, { signal: abort.signal });
+      stream.on("response.output_text.delta", (e) => { streamedText += e.delta; send({ type: "text_delta", payload: { delta: e.delta } }); });
+      res = await stream.finalResponse();
+    } catch (e) {
+      if (!abort.signal.aborted) throw e;
+      // The turn ran too long and was stopped. The checkpoint above still holds, so the turn can simply be repeated.
+      if (streamedText) send({ type: "text_reset", payload: {} });
+      await logEvent(s.id, "turn_timeout", { afterMs: Date.now() - run.t0 });
+      p.turnTimeouts = (p.turnTimeouts ?? 0) + 1;
+      if (p.turnTimeouts >= 2) {
+        p.turnTimeouts = 0;
+        await emit("error", { message: "One step kept taking too long, so I stopped. Press Continue to try again, or ask for a smaller change." });
+        return;
+      }
+      p.pendingInput = [...input, { role: "developer", content: "Your last step took too long and was stopped before it finished. Work in smaller steps: one file per write_file call, and keep each file short." }];
+      run.resume = true;
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    p.turnTimeouts = 0;
+    p.pendingInput = undefined; // sent: from here the chain continues from res.id
     s.turns++; s.turnsSincePreview++;
     s.tokens += res.usage?.total_tokens ?? 0;
     p.previousResponseId = res.id;
@@ -373,25 +437,36 @@ function summarizeArgs(name: string, args: Record<string, unknown>) {
 // ── Escalations ──────────────────────────────────────────────────────────
 type EscalationOpts = { trigger: string; severity: "low" | "medium" | "high"; problemSummary?: string; needed?: Record<string, unknown> };
 
+/** Why the ticket card appeared, in the builder's terms. The card itself asks them to check it and send it. */
 const MESSAGES: Record<string, string> = {
-  user_requested: "I've looped in the Patty team. They have this conversation and your draft, and will follow up with you.",
-  user_frustration: "Sorry this has been a struggle. I've looped in the Patty team with this conversation and your draft; they'll follow up.",
-  build_failures: "I couldn't get this version working after several tries, so I've looped in the Patty team. Your draft is saved and they'll pick it up from here.",
-  repeated_error: "I keep hitting the same problem, so I've looped in the Patty team. Your draft is saved and they'll pick it up from here.",
-  no_preview_progress: "This is taking too long without a working preview, so I've looped in the Patty team. Your draft is saved.",
-  budget_exceeded: "This build has used up its working budget, so I've handed it to the Patty team. Your draft is saved.",
+  user_requested: "You asked for a person, so I've written up a ticket for the Patty team.",
+  user_frustration: "Sorry this has been a struggle. I think a person on the Patty team should take a look, so I've written up a ticket for them.",
+  build_failures: "I couldn't get this version working after several tries, so I've written up a ticket for the Patty team.",
+  repeated_error: "I keep hitting the same problem, so I've written up a ticket for the Patty team.",
+  no_preview_progress: "This is taking too long without a working preview, so I've written up a ticket for the Patty team.",
+  budget_exceeded: "This build has used up its working budget, so I've written up a ticket for the Patty team.",
 };
 
+/**
+ * Hand-off with consent: write the ticket as a draft and show it to the builder as a card (what they want, what's
+ * blocking). The Patty team only gets it once the builder presses Send on the card (see tickets.ts).
+ */
 async function escalate(ctx: Ctx, s: Session, emit: Emit, o: EscalationOpts, openInput?: ResponseInputItem[]) {
   let { problemSummary, needed, severity } = o;
   if (!problemSummary) {
     const w = await escalationWriter(s);
-    problemSummary = w.problem_summary; severity = w.severity; needed = { [w.needed_kind]: w.needed_detail };
+    problemSummary = w.problem_summary; severity = w.severity; needed = w.needed_kind === "none" ? undefined : { [w.needed_kind]: w.needed_detail };
   }
-  const id = await writeEscalation(ctx, s, { ...o, severity, problemSummary, needed });
+  await supersedeDrafts(s.id);
+  const id = await writeEscalation(ctx, s, { ...o, severity, problemSummary, needed }, "draft");
   s.state = "escalated";
   if (openInput?.length) s.pending.pendingInput = openInput.filter((x) => (x as { type?: string }).type === "function_call_output");
-  await emit("escalation", { id, trigger: o.trigger, severity, summary: problemSummary, message: MESSAGES[o.trigger] ?? "I've looped in the Patty team. They'll follow up with you." });
+  await emit("escalation", {
+    id, trigger: o.trigger, severity, status: "draft",
+    wants: s.userRequest, blocker: problemSummary,
+    needed: Object.values(needed ?? {}).map((v) => (Array.isArray(v) ? v.join(", ") : String(v))).filter((v) => v && v !== "true").join("; "),
+    message: MESSAGES[o.trigger] ?? "I think a person on the Patty team should take a look, so I've written up a ticket for them.",
+  });
 }
 
 /** Escalation writer: one stateless call over the session log → summary, what's needed, severity. */
@@ -401,7 +476,7 @@ async function escalationWriter(s: Session): Promise<{ problem_summary: string; 
   try {
     return await fastJson({
       name: "escalation",
-      system: "You write hand-off notes for engineers who support a no-code mini-app builder. Given the builder's request and the session log, write problem_summary (2-3 plain sentences: what was being built, what blocks it), needed_kind and needed_detail (what would unblock it), and severity (low = feature request, medium = user blocked with a workaround, high = user blocked).",
+      system: "You write hand-off notes for engineers who support a no-code mini-app builder. Given the builder's request and the session log, write problem_summary (2-3 plain sentences: what was being built, what blocks it; the requester reads and can edit this on a help ticket before it is sent, so write it from their side in first person, e.g. 'I'm trying to… It keeps…', with no jargon or file names), needed_kind and needed_detail (what would unblock it), and severity (low = feature request, medium = user blocked with a workaround, high = user blocked).",
       input: `Request: ${s.userRequest}\n\nSession log (oldest first):\n${log}`,
       schema: {
         type: "object", additionalProperties: false, required: ["problem_summary", "severity", "needed_kind", "needed_detail"],
@@ -417,28 +492,18 @@ async function escalationWriter(s: Session): Promise<{ problem_summary: string; 
   }
 }
 
-async function writeEscalation(ctx: Ctx, s: Session, o: EscalationOpts & { problemSummary: string }) {
+/** `draft` = a ticket the builder still has to send; `open` = straight to the team (intake's note about a platform gap). */
+async function writeEscalation(ctx: Ctx, s: Session, o: EscalationOpts & { problemSummary: string }, status: "open" | "draft" = "open") {
   const events = await recentEvents(s.id, 30);
   const lastErr = [...events].reverse().find((e) => e.type === "step" && (e.payload as { status?: string }).status === "error");
   const [app] = await sql`select draft_version_id from apps where id = ${s.appId}`;
   const [row] = await sql`insert into escalations (tenant_id, tenant_name, user_id, user_email, user_role, app_id, app_version_id, session_id,
-      trigger, severity, user_request, problem_summary, last_error, needed, turns, tokens_used)
+      trigger, severity, user_request, problem_summary, last_error, needed, turns, tokens_used, status)
     values (${ctx.tenantId}, ${ctx.tenant.name}, ${ctx.user.id}, ${ctx.user.email}, ${ctx.role}, ${s.appId}, ${app?.draft_version_id ?? null}, ${s.id},
       ${o.trigger}, ${o.severity}, ${s.userRequest}, ${o.problemSummary}, ${lastErr ? String((lastErr.payload as { detail?: string }).detail ?? "") : null},
-      ${o.needed ? j(o.needed as never) : null}, ${s.turns}, ${s.tokens}) returning id`;
-  notifyTeam(`[${o.severity}] ${ctx.tenant.name} (${ctx.user.email}) needs help in the app builder: ${o.trigger}. ${o.problemSummary}`);
+      ${o.needed ? j(o.needed as never) : null}, ${s.turns}, ${s.tokens}, ${status}) returning id`;
+  if (status === "open") notifyTeam(`[${o.severity}] ${ctx.tenant.name} (${ctx.user.email}) needs help in the app builder: ${o.trigger}. ${o.problemSummary}`);
   return row.id as number;
-}
-
-/**
- * Push the hand-off to wherever the team already looks (Slack / Teams incoming webhook), in addition to the inbox at /team.
- * Fire-and-forget: a failed alert never blocks the builder; the escalations row is the source of truth.
- */
-function notifyTeam(text: string) {
-  const url = process.env.ESCALATION_WEBHOOK_URL;
-  if (!url) return;
-  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 1500) }), signal: AbortSignal.timeout(5000) })
-    .catch((e) => console.warn("[agent] escalation webhook failed", (e as Error).message));
 }
 
 export { latestSession };

@@ -4,6 +4,7 @@ import { Pencil, SlidersHorizontal } from "lucide-react";
 import { client as sql } from "@/db";
 import { getCtx } from "@/server/context";
 import { getPeriod } from "@/server/period";
+import { opensDirect } from "@/server/apps/manifest";
 import { getRunnableApp, mintAppToken, getSettingsForDisplay } from "@/server/data/apps";
 import { resolveInputs, inputDefaults, describeInput } from "@/server/apps/inputs";
 import { decodeInputs, encodeInputs } from "@/lib/inputs-codec";
@@ -31,9 +32,13 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
 
   const inputs = app.manifest.inputs;
   const raw = decodeInputs(sp.in);
-  const resolved = raw ? resolveInputs(ctx, app.manifest, raw, period.asOf) : null;
+  const base0 = inputDefaults(ctx, app.manifest, period.asOf);
+  // "direct" apps open straight to results with the defaults (own location, current period); inputs become filters.
+  // If the defaults aren't enough to run (a required input with no default), fall back to asking first.
+  const auto = !raw && opensDirect(app.manifest) ? resolveInputs(ctx, app.manifest, base0, period.asOf) : null;
+  const resolved = raw ? resolveInputs(ctx, app.manifest, raw, period.asOf) : auto?.ok ? auto : null;
   const showForm = inputs.length > 0 && (!resolved || !resolved.ok || sp.edit === "1");
-  const defaults = raw ? { ...inputDefaults(ctx, app.manifest, period.asOf), ...raw } : inputDefaults(ctx, app.manifest, period.asOf);
+  const defaults = raw ? { ...base0, ...raw } : base0;
   const token = showForm ? null : await mintAppToken(ctx, app, { preview: app.isDraft });
   const base = `/apps/${app.id}?${app.isDraft ? "draft=1&" : ""}`;
 
@@ -59,13 +64,13 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
         <Card className="gap-0 px-5 py-5 shadow-none">
           <h2 className="mb-4 text-[15px] font-semibold">What do you want to look at?</h2>
           <RunForm appId={app.id} inputs={inputs} defaults={defaults} locations={ctx.locations} dataThrough={period.asOf}
-            errors={resolved && !resolved.ok ? resolved.errors : undefined} draft={app.isDraft} />
+            errors={resolved && !resolved.ok ? resolved.errors : undefined} draft={app.isDraft} customCoordinates={ctx.role === "corporate"} />
         </Card>
       ) : (
         <>
           {inputs.length > 0 && resolved?.ok && (
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-card px-4 py-2.5 text-[13px]">
-              <span className="text-ink-3">You chose</span>
+              <span className="text-ink-3">{raw ? "You chose" : "Showing"}</span>
               {inputs.filter((d) => d.required || (resolved.values[d.key] !== "" && resolved.values[d.key] !== null)).map((d) => (
                 <span key={d.key}><span className="text-ink-3">{d.label}: </span><span className="font-medium">{describeInput(d, resolved.values[d.key])}</span></span>
               ))}

@@ -85,10 +85,13 @@ declare module "@platform/sdk" {
     /** Call an external service through the platform proxy. The API key is added server-side. */
     fetch<T = unknown>(connection: string, req: FetchRequest): Promise<FetchResponse<T>>;
     /**
-     * Text-only AI helper (no tools, no data access). Pass `json: true` to get one JSON object back: describe the keys you
-     * want in the prompt, then read `json` (null if the model's reply couldn't be parsed — show a friendly fallback).
+     * Text-only AI helper (no tools, no data access).
+     * For structured results, declare the shape in the manifest (`aiOutputs: [{ name, description, schema }]`) and pass its
+     * name as `output`: the platform forces the reply to match that shape and validates it, then returns it as `data`
+     * (every declared field is present). The shape is fixed when the app is built; it can't be sent at run time.
+     * Rejects with a plain message if the AI is unavailable or the reply didn't match: catch it and show it.
      */
-    ai: { complete(req: { prompt: string; system?: string; maxTokens?: number; json?: boolean }): Promise<{ text: string; json?: unknown }> };
+    ai: { complete<T = unknown>(req: { prompt: string; system?: string; maxTokens?: number; output?: string }): Promise<{ text: string; data?: T }> };
   }
   export const platform: Platform;
 

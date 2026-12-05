@@ -325,4 +325,6 @@ Code: `src/server/agent/` (controller, tools, prompt, session), SSE endpoint `sr
 - **Roles and write rules** (Dec 5): location roles `gm`, `agm`, `kitchen_manager`; per-collection `access` in the manifest, enforced in `store.ts`; publish dialog picks roles × locations.
 - **Team inbox** (Dec 5): `/team` plus optional `ESCALATION_WEBHOOK_URL`, for legitimate requests that are blocked or stuck. Unreasonable requests are rejected at intake and never reach it.
 - **Clarifying** (Dec 5, per Marco): no cap on questions before the plan.
+- **Fixed AI output shapes** (Dec 5, per Marco): `aiOutputs` in the manifest, enforced with OpenAI structured outputs and validated by the gateway; one optional focus input and one free-text field are the only flexible parts.
+- **Opening behavior** (Dec 5, per Marco): `open: direct | form` per app; direct apps start on the user's own restaurant and current period with inputs as filters.
 - **Not built yet**: idle-after-error detection (needs a background job), the "same request rephrased 3 times" classifier, version rollback UI. `define_collection` is folded into the manifest (`propose_plan` / `update_manifest`). `CLAUDE.md` and `mini-apps-ux-design.md` referenced above are not in this repo.

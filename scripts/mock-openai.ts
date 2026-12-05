@@ -40,21 +40,21 @@ function script(step: number, body: Record<string, unknown>) {
 
 function respond(res: http.ServerResponse, body: Record<string, unknown>) {
   const fmt = (body.text as { format?: { name?: string } } | undefined)?.format?.name;
+  // platform.ai.complete({ output: "comparison" }) from inside a mini app: a reply in the app's declared shape.
+  if (fmt?.startsWith("app_")) {
+    const out = { pricePosition: "cheaper", priceEvidence: "Their typical spend is $10 to $15 per person; our mains run $11.50 to $14.95.", summary: "They undercut us slightly on burritos and win on lunch combos. Their delivery accuracy is a weak spot we can beat.",
+      theirMenu: ["Super burrito", "Al pastor tacos", "Breakfast burritos (weekends)", "Two-taco lunch combo at $9.99"], overlap: ["Burritos", "Tacos"], gaps: ["Breakfast burritos", "A fixed-price lunch combo", "Salsa bar"],
+      guestsPraise: ["Portion size for the price", "Fast line at noon"], guestsComplain: ["Wrong delivery orders", "Guacamole costs extra"],
+      anythingElse: "Their weekend breakfast burritos have no answer on our menu.", opportunities: ["Add a two-taco lunch combo near $9.99", "Promote included guacamole on our burrito bowl", "Advertise delivery accuracy on DoorDash"] };
+    const r = { id: id("resp"), object: "response", created_at: Date.now() / 1000, status: "completed", model: body.model, output: [msg(JSON.stringify(out))], output_text: JSON.stringify(out), usage: { input_tokens: 900, output_tokens: 200, total_tokens: 1100 } };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(r));
+    return;
+  }
   if (fmt) {
     const out = fmt === "intake"
       ? (/linux|operating system/i.test(String(body.input)) ? { fit: "not_a_mini_app", needs_connections: [], needs_resources: [], reason: "An operating system isn't a restaurant tool.", smaller_alternative: "A dashboard of your locations' daily sales." } : { fit: "fits", needs_connections: [], needs_resources: [], reason: "Fits.", smaller_alternative: "" })
       : { problem_summary: "Mock escalation summary.", severity: "medium", needed_kind: "engineering", needed_detail: "Look at the log." };
     const r = { id: id("resp"), object: "response", created_at: Date.now() / 1000, status: "completed", model: body.model, output: [msg(JSON.stringify(out))], output_text: JSON.stringify(out), usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 } };
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(r));
-    return;
-  }
-  // platform.ai.complete({ json: true }) from inside a mini app (e.g. the competitor comparison).
-  if ((body.text as { format?: { type?: string } } | undefined)?.format?.type === "json_object") {
-    const out = { pricePosition: "cheaper", priceEvidence: "Their typical spend is $10 to $15 per person; our mains run $11.50 to $14.95.", summary: "They undercut us slightly on burritos and win on lunch combos. Their delivery accuracy is a weak spot we can beat.",
-      theirMenu: ["Super burrito", "Al pastor tacos", "Breakfast burritos (weekends)", "Two-taco lunch combo at $9.99"], overlap: ["Burritos", "Tacos"], gaps: ["Breakfast burritos", "A fixed-price lunch combo", "Salsa bar"],
-      guestsPraise: ["Portion size for the price", "Fast line at noon"], guestsComplain: ["Wrong delivery orders", "Guacamole costs extra"],
-      opportunities: ["Add a two-taco lunch combo near $9.99", "Promote included guacamole on our burrito bowl", "Advertise delivery accuracy on DoorDash"] };
-    const r = { id: id("resp"), object: "response", created_at: Date.now() / 1000, status: "completed", model: body.model, output: [msg(JSON.stringify(out))], output_text: JSON.stringify(out), usage: { input_tokens: 900, output_tokens: 200, total_tokens: 1100 } };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(r));
     return;
   }

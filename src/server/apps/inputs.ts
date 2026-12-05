@@ -75,7 +75,8 @@ export function resolveInputs(ctx: Ctx, manifest: Manifest, raw: Record<string, 
           const loc = ctx.locations.find((l) => l.id === Number(o.locationId));
           if (!loc) { errors[def.key] = `That location isn't available to you.`; break; }
           values[def.key] = { locationId: loc.id, name: loc.name, lat: loc.lat, lng: loc.lng };
-        } else if (def.allowCustomCoordinates) {
+        } else if (def.allowCustomCoordinates && ctx.role === "corporate") {
+          // Location staff never type coordinates: their restaurant is the location. Corporate may scout a new spot.
           const lat = Number(o.lat), lng = Number(o.lng);
           if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
             errors[def.key] = "Enter a latitude between -90 and 90 and a longitude between -180 and 180."; break;

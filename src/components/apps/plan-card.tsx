@@ -3,7 +3,7 @@
 import { Fragment, useState } from "react";
 import { ClipboardList, Check } from "lucide-react";
 import type { Manifest } from "@/server/apps/manifest";
-import { RESOURCE_LABEL, PROVIDER_LABEL } from "@/server/apps/manifest";
+import { RESOURCE_LABEL, PROVIDER_LABEL, opensDirect } from "@/server/apps/manifest";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -11,6 +11,8 @@ const TYPE_LABEL = { report: "Report", calculator: "Calculator", tracker: "Track
 const INPUT_KIND: Record<string, string> = {
   text: "text", textarea: "text", number: "number", boolean: "yes/no", select: "choice", month: "month", date: "date", location: "location",
 };
+
+const humanize = (k: string) => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
 
 /** Who can change saved records, in plain words (the gateway enforces exactly this). */
 function describeAccess(a: Manifest["collections"][number]["access"] | undefined): string {
@@ -36,14 +38,20 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
   const pending = status === "pending";
   const rows: [string, React.ReactNode][] = [
     ["What it does", <>{m.summary}<ul className="mt-1 list-disc pl-4 text-ink-2">{m.about.youGet.map((x) => <li key={x}>{x}</li>)}</ul></>],
-    ["People fill in", m.inputs.length ? (
-      <ul className="space-y-0.5">{m.inputs.map((i) => <li key={i.key}>{i.label} <span className="text-ink-3">({INPUT_KIND[i.type]}{i.required ? "" : ", optional"}{i.type === "location" && i.allowCustomCoordinates ? ", or latitude/longitude" : ""})</span></li>)}</ul>
-    ) : "Nothing. It opens straight to results."],
+    ["When opened", !m.inputs.length ? "Goes straight to results."
+      : opensDirect(m) ? "Goes straight to results for the person's own restaurant and the current period. The choices below show as filters they can change."
+      : "Asks the questions below first, already filled in with sensible defaults."],
+    [opensDirect(m) ? "Filters" : "People fill in", m.inputs.length ? (
+      <ul className="space-y-0.5">{m.inputs.map((i) => <li key={i.key}>{i.label} <span className="text-ink-3">({INPUT_KIND[i.type]}{i.required ? "" : ", optional"}{i.type === "location" && i.allowCustomCoordinates ? ", corporate can also enter coordinates" : ""})</span></li>)}</ul>
+    ) : "Nothing"],
     ["Reads", ["Locations", ...m.data.map((d) => RESOURCE_LABEL[d])].join(", ")],
     ["Saves", m.collections.length ? (
       <ul className="space-y-0.5">{m.collections.map((c) => <li key={c.name}>{c.description || c.name} <span className="text-ink-3">({describeAccess(c.access)})</span></li>)}</ul>
     ) : "Nothing"],
     ["Outside services", [...m.connections.map((c) => PROVIDER_LABEL[c]), ...(m.ai ? ["AI text (for summaries and comparisons)"] : [])].join(", ") || "None"],
+    ...((m.aiOutputs ?? []).length ? [["AI answers", (
+      <ul className="space-y-0.5">{m.aiOutputs.map((o) => <li key={o.name}>{o.description} <span className="text-ink-3">(always the same sections: {Object.keys((o.schema as { properties?: object }).properties ?? {}).map(humanize).join(", ")})</span></li>)}</ul>
+    )] as [string, React.ReactNode]] : []),
     ["Rules you set", m.settings.length ? m.settings.map((s) => s.label).join(", ") : "None"],
     ["Corporate", m.roles.corporate],
     ["GMs", m.roles.gm],

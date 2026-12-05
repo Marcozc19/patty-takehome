@@ -38,7 +38,9 @@ App Gateway: verify token → ctxForUser(sub) → check manifest scopes → exec
 - `platform.store(collection)` and `useCollection`: list / insert / update / remove.
 - `platform.settings` / `settingsFor(locationId)`.
 - `platform.fetch(connection, req)`.
-- `platform.ai.complete({ prompt, json? })`: text only, no tools. `json: true` returns one parsed JSON object. Rate limited per tenant (30/min) and logged to `connection_calls` like outside services.
+- `platform.ai.complete({ prompt, output? })`: text only, no tools. Rate limited per tenant (30/min) and logged to `connection_calls` like outside services.
+  - **Structured answers have a fixed shape per app.** The builder agent declares each shape at build time in the manifest (`aiOutputs: [{ name, description, schema }]`), the builder sees the sections on the plan card, and it is saved with the app version. At run time the app only names the shape (`output: "comparison"`); the gateway sends it to OpenAI as a strict structured-output schema and validates the reply before returning it. An app cannot send a schema at run time, so every user gets the same sections every time.
+  - **Two flexible slots, by convention:** an optional "What should I focus on?" input that steers the content, and one free-text `anythingElse` field at the end of the shape for what doesn't fit.
 
 ## 3. App data: one shared table
 - `app_records(tenant_id, app_id, collection, location_id, data jsonb, created_by, …)`.
@@ -58,6 +60,7 @@ App Gateway: verify token → ctxForUser(sub) → check manifest scopes → exec
 - **Production:** RLS on `app_records`, and partitioning by tenant hash.
 
 ## 4. Settings and the input → output contract
+- **How an app opens** (`open` in the manifest, chosen by the agent, shown on the plan card): `direct` goes straight to results with the defaults (own restaurant, current period) and shows the inputs as a filter bar; `form` asks first, prefilled. Trackers, explorers and reports with sensible defaults open directly; only tools that need something from the user ask first. Location staff never type coordinates or pick a location; corporate gets a location picker and, where the app allows it, coordinates.
 - **Three layers:** code (builder, through chat); **settings** (builder, through an auto-generated form, with optional per-location overrides); **inputs** (user, each time).
 - The manifest has:
   - `type`: report | calculator | tracker | explorer, each with a standard layout

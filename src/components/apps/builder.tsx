@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Check, CircleAlert, ExternalLink, LifeBuoy, Loader2, RotateCw, Rocket, Wrench, Eye } from "lucide-react";
 import type { Manifest } from "@/server/apps/manifest";
+import { opensDirect } from "@/server/apps/manifest";
 import type { UiEvent } from "@/server/agent/session";
 import { previewTokenAction, publishAction, saveSettingsAction, unpublishAction, type Audience } from "@/server/apps/actions";
 import { encodeInputs } from "@/lib/inputs-codec";
@@ -200,9 +201,9 @@ export function Builder(props: {
                 {viewAs !== props.me && <Notice tone="info">Viewing as {props.users.find((u) => u.id === viewAs)?.name}. Read-only: saving is turned off.</Notice>}
                 {manifest && manifest.inputs.length > 0 && (
                   <div className="mb-4 rounded-lg border border-border bg-card p-4">
-                    <p className="mb-3 text-xs text-ink-3">What people fill in before the app opens</p>
+                    <p className="mb-3 text-xs text-ink-3">{opensDirect(manifest) ? "Opens straight to results with these defaults. People can change them as filters." : "What people fill in before the app opens"}</p>
                     <InputForm compact inputs={manifest.inputs} defaults={props.inputDefaults} locations={viewAs === props.me ? props.locations : props.locations}
-                      dataThrough={props.dataThrough} submitLabel="Run preview" onSubmit={(v) => setInputs(encodeInputs(v))} />
+                      dataThrough={props.dataThrough} customCoordinates={viewAs === props.me} submitLabel={opensDirect(manifest) ? "Update preview" : "Run preview"} onSubmit={(v) => setInputs(encodeInputs(v))} />
                   </div>
                 )}
                 <AppFrame versionId={preview.versionId} token={preview.token} inputs={inputs} minHeight={520}

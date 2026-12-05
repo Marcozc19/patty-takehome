@@ -11,7 +11,7 @@ import { placeDetails, priceLabel, type Place, type PlaceDetails } from "../lib/
 type Note = { placeId: string; name: string; note: string; pinned: boolean };
 type Comparison = {
   pricePosition: "cheaper" | "similar" | "pricier" | "unknown"; priceEvidence: string; summary: string;
-  theirMenu: string[]; overlap: string[]; gaps: string[]; guestsPraise: string[]; guestsComplain: string[]; opportunities: string[];
+  theirMenu: string[]; overlap: string[]; gaps: string[]; guestsPraise: string[]; guestsComplain: string[]; opportunities: string[]; anythingElse?: string;
 };
 type Saved = { placeId: string; name: string; comparedOn: string; theirPrices: string; ourPrices: string; sources: string[]; result: Comparison };
 
@@ -65,19 +65,11 @@ export function ComparePanel({ place, focus }: { place: Place; focus: string }) 
         (d.reviews.length ? `Recent guest reviews:\n${d.reviews.map((r) => `- (${r.rating} stars) ${r.text}`).join("\n")}\n` : "No review text available.\n") +
         (focus ? `\nThe reader cares most about: ${focus}\n` : "") +
         `\nCompare their menu and prices with ours. Only name competitor dishes or prices that appear in the facts above; if the facts don't say, leave the list empty rather than guessing.\n` +
-        `Return JSON with exactly these keys:\n` +
-        `"pricePosition": "cheaper" | "similar" | "pricier" | "unknown" (them relative to us),\n` +
-        `"priceEvidence": one sentence with the numbers you compared (their typical spend or quoted prices vs our price bands),\n` +
-        `"summary": two sentences a GM can act on,\n` +
-        `"theirMenu": up to 6 dishes or categories they sell, each as mentioned in the description or reviews,\n` +
-        `"overlap": dishes or categories we both sell, naming our item,\n` +
-        `"gaps": things they sell or offer that we don't (dishes, dayparts, alcohol, delivery),\n` +
-        `"guestsPraise": up to 3 things their guests praise,\n` +
-        `"guestsComplain": up to 3 things their guests complain about,\n` +
-        `"opportunities": exactly 3 concrete moves for us, each naming one of our menu items or a price.`;
-      const res = await platform.ai.complete({ prompt, json: true, maxTokens: 1200 });
-      const result = res.json as Comparison | null;
-      if (!result || typeof result.summary !== "string") throw new Error("The comparison didn't come back in a usable form. Try again.");
+        `Put anything useful that doesn't fit the other sections, especially about what the reader cares about, in "anythingElse".`;
+      // The shape of the answer is fixed in the manifest ("comparison"); the platform enforces and validates it.
+      const res = await platform.ai.complete<Comparison>({ prompt, output: "comparison", maxTokens: 1400 });
+      const result = res.data;
+      if (!result) throw new Error("The comparison didn't come back. Try again.");
       const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x).slice(0, 400)).slice(0, 8) : []);
       const record: Saved = {
         placeId: place.id, name: place.name, comparedOn: platform.context.dataThrough, theirPrices, ourPrices: ours.bands.join("; "),
@@ -92,6 +84,7 @@ export function ComparePanel({ place, focus }: { place: Place; focus: string }) 
           priceEvidence: String(result.priceEvidence ?? "").slice(0, 600), summary: result.summary.slice(0, 1000),
           theirMenu: list(result.theirMenu), overlap: list(result.overlap), gaps: list(result.gaps),
           guestsPraise: list(result.guestsPraise), guestsComplain: list(result.guestsComplain), opportunities: list(result.opportunities),
+          anythingElse: String(result.anythingElse ?? "").slice(0, 2000),
         },
       };
       // Keep one saved comparison per competitor: replace ours if we can, otherwise add a new one.
@@ -148,6 +141,12 @@ export function ComparePanel({ place, focus }: { place: Place; focus: string }) 
             <List title="Their guests praise" items={r.guestsPraise} />
             <List title="Their guests complain about" items={r.guestsComplain} />
             <List title="Moves for us" items={r.opportunities} />
+            {r.anythingElse && (
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{focus ? `Also worth knowing (you asked about: ${focus})` : "Also worth knowing"}</p>
+                <p className="mt-1 whitespace-pre-wrap">{r.anythingElse}</p>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
               Based on: {latest.sources.join("; ")}. Google doesn&apos;t publish full menus, so their dishes are the ones guests and Google mention.
               Compared by {latest.createdByName}, data through {latest.comparedOn}.

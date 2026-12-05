@@ -61,7 +61,7 @@ export async function handleRpc(rawToken: string | null, method: string, params:
     }
     case "ai.complete": {
       if (!m.ai) throw new GatewayError("This app isn't approved to use AI.");
-      return aiComplete(ctx, version.appId, params as never);
+      return aiComplete(ctx, version.appId, m, params as never);
     }
     default:
       throw new GatewayError(`Unknown method "${method}".`);

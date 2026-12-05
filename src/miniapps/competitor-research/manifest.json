@@ -10,9 +10,8 @@
       "AI to compare their menu and prices with ours"
     ],
     "youChoose": [
-      "A location (or latitude/longitude)",
-      "How far to look",
-      "What to focus on (optional)"
+      "Nothing to start: it opens on your own restaurant with a 1 mile radius",
+      "Change the location, radius or what to focus on any time"
     ],
     "youGet": [
       "A map and list of nearby competitors",
@@ -182,6 +181,10 @@
                   "type": "string",
                   "maxLength": 400
                 }
+              },
+              "anythingElse": {
+                "type": "string",
+                "maxLength": 2000
               }
             }
           }
@@ -197,7 +200,7 @@
       "type": "location",
       "required": true,
       "allowCustomCoordinates": true,
-      "description": "One of your locations, or any latitude/longitude."
+      "description": "Starts at your own restaurant. Corporate can pick any location or enter coordinates."
     },
     {
       "key": "radiusMiles",
@@ -211,7 +214,7 @@
     },
     {
       "key": "focus",
-      "label": "What to focus on",
+      "label": "What should I focus on?",
       "type": "textarea",
       "required": false,
       "placeholder": "e.g. burrito prices, lunch combos, vegetarian options"
@@ -220,5 +223,81 @@
   "connections": [
     "google_places"
   ],
-  "ai": true
+  "ai": true,
+  "aiOutputs": [
+    {
+      "name": "comparison",
+      "description": "Menu and price comparison of one competitor against us",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "pricePosition": {
+            "type": "string",
+            "enum": [
+              "cheaper",
+              "similar",
+              "pricier",
+              "unknown"
+            ],
+            "description": "The competitor relative to us"
+          },
+          "priceEvidence": {
+            "type": "string",
+            "description": "One sentence with the numbers compared: their typical spend or quoted prices vs our price bands"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Two sentences a GM can act on"
+          },
+          "theirMenu": {
+            "type": "array",
+            "description": "Up to 6 dishes or categories they sell, only ones mentioned in Google's description or guest reviews",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overlap": {
+            "type": "array",
+            "description": "Dishes or categories we both sell, naming our item",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "description": "Things they sell or offer that we don't: dishes, dayparts, alcohol, delivery",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guestsPraise": {
+            "type": "array",
+            "description": "Up to 3 things their guests praise",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guestsComplain": {
+            "type": "array",
+            "description": "Up to 3 things their guests complain about",
+            "items": {
+              "type": "string"
+            }
+          },
+          "opportunities": {
+            "type": "array",
+            "description": "Exactly 3 concrete moves for us, each naming one of our menu items or a price",
+            "items": {
+              "type": "string"
+            }
+          },
+          "anythingElse": {
+            "type": "string",
+            "description": "Free text for anything useful that doesn't fit the sections above, especially what the reader asked to focus on. Empty string if nothing."
+          }
+        }
+      }
+    }
+  ],
+  "open": "direct"
 }

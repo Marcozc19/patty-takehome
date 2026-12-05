@@ -16,8 +16,10 @@ type Values = Record<string, unknown>;
  * The "Use" form: rendered by the platform from the manifest's `inputs`, so every app asks for
  * its inputs the same way and the app opens straight to results.
  */
-export function InputForm({ inputs, defaults, locations, dataThrough, errors, submitLabel = "Run", onSubmit, compact }: {
+export function InputForm({ inputs, defaults, locations, dataThrough, errors, submitLabel = "Run", onSubmit, compact, customCoordinates = false }: {
   inputs: InputDef[]; defaults: Values; locations: Loc[]; dataThrough: string; errors?: Record<string, string>;
+  /** Corporate only: location inputs may also take latitude/longitude. Location staff just get their restaurant. */
+  customCoordinates?: boolean;
   submitLabel?: string; onSubmit: (values: Values) => void; compact?: boolean;
 }) {
   const [values, setValues] = useState<Values>(defaults);
@@ -32,7 +34,7 @@ export function InputForm({ inputs, defaults, locations, dataThrough, errors, su
           <Label htmlFor={`in-${def.key}`} className="mb-1.5 text-[13px]">
             {def.label}{!def.required && <span className="font-normal text-ink-3"> (optional)</span>}
           </Label>
-          <Field def={def} value={values[def.key]} onChange={(v) => set(def.key, v)} locations={locations} dataThrough={dataThrough} />
+          <Field def={def} value={values[def.key]} onChange={(v) => set(def.key, v)} locations={locations} dataThrough={dataThrough} customCoordinates={customCoordinates} />
           {errors?.[def.key] ? <p className="mt-1 text-xs text-destructive">{errors[def.key]}</p>
             : def.description && !compact ? <p className="mt-1 text-xs text-ink-3">{def.description}</p> : null}
         </div>
@@ -44,8 +46,8 @@ export function InputForm({ inputs, defaults, locations, dataThrough, errors, su
   );
 }
 
-function Field({ def, value, onChange, locations, dataThrough }: {
-  def: InputDef; value: unknown; onChange: (v: unknown) => void; locations: Loc[]; dataThrough: string;
+function Field({ def, value, onChange, locations, dataThrough, customCoordinates }: {
+  def: InputDef; value: unknown; onChange: (v: unknown) => void; locations: Loc[]; dataThrough: string; customCoordinates: boolean;
 }) {
   const id = `in-${def.key}`;
   switch (def.type) {
@@ -81,15 +83,17 @@ function Field({ def, value, onChange, locations, dataThrough }: {
     case "date":
       return <Input id={id} type="date" value={String(value ?? "")} max={dataThrough} onChange={(e) => onChange(e.target.value)} className="bg-card" />;
     case "location":
-      return <LocationField id={id} def={def} value={value as Record<string, unknown> | null} onChange={onChange} locations={locations} />;
+      return <LocationField id={id} allowCustom={Boolean(def.allowCustomCoordinates) && customCoordinates} value={value as Record<string, unknown> | null} onChange={onChange} locations={locations} />;
     default:
       return <Input id={id} value={String(value ?? "")} placeholder={def.placeholder} onChange={(e) => onChange(e.target.value)} className="bg-card" />;
   }
 }
 
-function LocationField({ id, def, value, onChange, locations }: {
-  id: string; def: InputDef; value: Record<string, unknown> | null; onChange: (v: unknown) => void; locations: Loc[];
+function LocationField({ id, allowCustom, value, onChange, locations }: {
+  id: string; allowCustom: boolean; value: Record<string, unknown> | null; onChange: (v: unknown) => void; locations: Loc[];
 }) {
+  // One restaurant and no coordinates option: nothing to choose, so just show it.
+  if (!allowCustom && locations.length === 1) return <p id={id} className="flex h-9 items-center text-sm">{locations[0].name}</p>;
   const custom = value && (value.locationId === null || value.locationId === undefined);
   const sel = custom ? "custom" : value?.locationId ? String(value.locationId) : "";
   return (
@@ -101,7 +105,7 @@ function LocationField({ id, def, value, onChange, locations }: {
         <SelectTrigger id={id} className="w-full bg-card"><SelectValue placeholder="Choose a location" /></SelectTrigger>
         <SelectContent>
           {locations.map((l) => <SelectItem key={l.id} value={String(l.id)}>{l.name}</SelectItem>)}
-          {def.allowCustomCoordinates && <SelectItem value="custom">Custom coordinates…</SelectItem>}
+          {allowCustom && <SelectItem value="custom">Somewhere else (latitude and longitude)…</SelectItem>}
         </SelectContent>
       </Select>
       {custom && (

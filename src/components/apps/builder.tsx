@@ -263,7 +263,7 @@ function EventView({ e, busy, connected, conns, onApprove, onRevise, onAnswer, o
               ))}
             </div>
           )}
-          {!pending && p.reply ? <p className="mt-2 text-xs text-ink-3">You answered: {String(p.reply)}</p> : pending && <p className="mt-2 text-xs text-ink-3">Or type your own answer below.</p>}
+          {pending && <p className="mt-2 text-xs text-ink-3">Or type your own answer below.</p>}
         </div>
       );
     }

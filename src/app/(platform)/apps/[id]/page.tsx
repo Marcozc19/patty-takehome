@@ -55,10 +55,8 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
         )}
       </header>
 
-      <AppAbout manifest={app.manifest} settings={settings} role={ctx.role} dataThrough={period.asOf} />
-
       {showForm ? (
-        <Card className="mt-5 gap-0 px-5 py-5 shadow-none">
+        <Card className="gap-0 px-5 py-5 shadow-none">
           <h2 className="mb-4 text-[15px] font-semibold">What do you want to look at?</h2>
           <RunForm appId={app.id} inputs={inputs} defaults={defaults} locations={ctx.locations} dataThrough={period.asOf}
             errors={resolved && !resolved.ok ? resolved.errors : undefined} draft={app.isDraft} />
@@ -66,7 +64,7 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
       ) : (
         <>
           {inputs.length > 0 && resolved?.ok && (
-            <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-card px-4 py-2.5 text-[13px]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-card px-4 py-2.5 text-[13px]">
               <span className="text-ink-3">You chose</span>
               {inputs.filter((d) => d.required || (resolved.values[d.key] !== "" && resolved.values[d.key] !== null)).map((d) => (
                 <span key={d.key}><span className="text-ink-3">{d.label}: </span><span className="font-medium">{describeInput(d, resolved.values[d.key])}</span></span>
@@ -76,11 +74,16 @@ export default async function AppRunPage({ params, searchParams }: { params: Pro
               </Link>
             </div>
           )}
-          <div className="mt-5">
+          <div className={inputs.length > 0 ? "mt-5" : ""}>
             <AppFrame versionId={app.version.id} token={token!} inputs={resolved?.ok ? encodeInputs(resolved.values) : undefined} />
           </div>
         </>
       )}
+
+      <div className="mt-8">
+        <h2 className="mb-2 text-xs font-medium text-ink-3">About this app</h2>
+        <AppAbout manifest={app.manifest} settings={settings} role={ctx.role} dataThrough={period.asOf} />
+      </div>
     </>
   );
 }

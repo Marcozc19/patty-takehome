@@ -16,6 +16,8 @@ export default async function PlatformLayout({ children }: { children: React.Rea
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[248px_1fr]" style={{ "--brand": ctx.tenant.accentColor } as CSSProperties}>
+      {/* Portaled UI (dialogs, menus) renders outside this div, so set the tenant color on :root too. */}
+      <style>{`:root{--brand:${ctx.tenant.accentColor}}`}</style>
       <aside className="flex flex-col border-b border-border px-3 py-5 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
         <div className="flex items-center gap-2.5 px-2 pb-6">
           <span className="grid size-8 place-items-center rounded-md text-[15px] font-bold text-white" style={{ background: ctx.tenant.accentColor }} aria-hidden>

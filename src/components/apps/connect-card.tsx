@@ -10,12 +10,12 @@ import { Input } from "@/components/ui/input";
  * "Connect Google Places" card. The key goes straight to a server action (encrypted at rest, checked on save);
  * it never enters the chat, the agent's context, or the app.
  */
-export function ConnectCard({ provider, label, reason, managedAvailable, connected: initiallyConnected, last4, onConnected, compact }: {
+export function ConnectCard({ provider, label, reason, managedAvailable, connected: initiallyConnected, last4, onConnected, compact, collapsed }: {
   provider: string; label: string; reason?: string; managedAvailable: boolean; connected?: boolean; last4?: string | null;
-  onConnected?: () => void; compact?: boolean;
+  onConnected?: () => void; compact?: boolean; /** start closed (Apps page): only ask for a key when someone chooses to */ collapsed?: boolean;
 }) {
   const [connected, setConnected] = useState(Boolean(initiallyConnected));
-  const [editing, setEditing] = useState(!initiallyConnected);
+  const [editing, setEditing] = useState(!initiallyConnected && !collapsed);
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -35,7 +35,7 @@ export function ConnectCard({ provider, label, reason, managedAvailable, connect
           {connected ? <CheckCircle2 size={16} /> : <KeyRound size={16} />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[14px] font-medium">{connected ? `${label} is connected` : `Connect ${label}`}</div>
+          <div className="text-[14px] font-medium">{connected ? `${label} is connected` : collapsed && !editing ? label : `Connect ${label}`}</div>
           {reason && !connected && <p className="mt-0.5 text-[13px] text-ink-2">{reason}</p>}
           {connected && !editing && (
             <p className="mt-0.5 text-[13px] text-ink-2">
@@ -43,7 +43,11 @@ export function ConnectCard({ provider, label, reason, managedAvailable, connect
               {!compact && <button className="text-brand hover:underline" onClick={() => setEditing(true)}>Replace key</button>}
             </p>
           )}
-          {!connected && <p className="mt-0.5 text-xs text-ink-3">Until it&apos;s connected, the preview uses sample data.</p>}
+          {!connected && !editing && (
+            <p className="mt-0.5 text-[13px] text-ink-2">Not connected. The builder asks for it when an app needs it.{" "}
+              <button className="text-brand hover:underline" onClick={() => setEditing(true)}>Add a key now</button></p>
+          )}
+          {!connected && editing && <p className="mt-0.5 text-xs text-ink-3">Until it&apos;s connected, the preview uses sample data.</p>}
           {editing && (
             <div className="mt-3 flex flex-col gap-2">
               <div className="flex gap-2">

@@ -28,7 +28,7 @@ export function InputForm({ inputs, defaults, locations, dataThrough, errors, su
       className={compact ? "flex flex-wrap items-end gap-3" : "grid gap-4 sm:grid-cols-2"}
     >
       {inputs.map((def) => (
-        <div key={def.key} className={def.type === "textarea" && !compact ? "sm:col-span-2" : compact ? "min-w-44" : ""}>
+        <div key={def.key} className={def.type === "textarea" ? (compact ? "min-w-72 flex-1" : "sm:col-span-2") : compact ? "min-w-44" : ""}>
           <Label htmlFor={`in-${def.key}`} className="mb-1.5 text-[13px]">
             {def.label}{!def.required && <span className="font-normal text-ink-3"> (optional)</span>}
           </Label>
@@ -37,7 +37,7 @@ export function InputForm({ inputs, defaults, locations, dataThrough, errors, su
             : def.description && !compact ? <p className="mt-1 text-xs text-ink-3">{def.description}</p> : null}
         </div>
       ))}
-      <div className={compact ? "" : "sm:col-span-2"}>
+      <div className={compact ? "pb-0.5" : "sm:col-span-2"}>
         <Button type="submit" className="bg-brand text-white hover:bg-brand/90">{submitLabel}</Button>
       </div>
     </form>
@@ -55,7 +55,7 @@ function Field({ def, value, onChange, locations, dataThrough }: {
       return (
         <div className="flex items-center gap-2">
           {def.unit === "$" && <span className="text-sm text-ink-3">$</span>}
-          <Input id={id} type="number" inputMode="decimal" value={value === null || value === undefined ? "" : String(value)} min={def.min} max={def.max}
+          <Input id={id} type="number" inputMode="decimal" style={{ maxWidth: 140 }} value={value === null || value === undefined ? "" : String(value)} min={def.min} max={def.max}
             step="any" placeholder={def.placeholder} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} className="bg-card" />
           {def.unit && def.unit !== "$" && <span className="text-sm text-ink-3">{def.unit}</span>}
         </div>

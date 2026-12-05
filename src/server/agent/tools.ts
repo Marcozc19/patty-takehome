@@ -122,7 +122,6 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       const p = String(args.path).replace(/^\.?\//, "").replace(/^src\//, "");
       session.files = { ...session.files, [p]: String(args.content ?? "") };
       session.dirty = true;
-      await emit("step", { label: `Wrote ${p}`, tool: name, status: "ok" });
       return { output: { ok: true, path: p, bytes: String(args.content ?? "").length } };
     }
     case "delete_file": {

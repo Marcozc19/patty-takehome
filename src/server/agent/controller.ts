@@ -317,6 +317,9 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
       await logEvent(s.id, "tool_result", { name: call.name, callId: call.call_id, ok: (r.output as { ok?: boolean } | null)?.ok !== false });
     }
 
+    const writes = calls.filter((c) => c.name === "write_file").length;
+    if (writes) await emit("step", { label: writes === 1 ? "Updated the app" : `Wrote the app (${writes} parts)`, tool: "write_file", status: "ok" });
+
     if (waiting) {
       p.waiting = waiting; p.results = results;
       return; // wait for the builder (approve / answer)

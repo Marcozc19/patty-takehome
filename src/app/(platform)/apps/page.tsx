@@ -46,7 +46,7 @@ export default async function AppsPage() {
           <Section title="Connected services" description="Keys are added from the builder when an app needs one. Shared by all apps.">
             <div className="flex flex-col gap-3 p-4">
               {connections.map((c) => (
-                <ConnectCard key={c.id} provider={c.id} label={c.label} managedAvailable={c.managed} connected={Boolean(c.conn)} last4={c.conn?.secret_last4 ?? null} />
+                <ConnectCard key={c.id} collapsed provider={c.id} label={c.label} managedAvailable={c.managed} connected={Boolean(c.conn)} last4={c.conn?.secret_last4 ?? null} />
               ))}
             </div>
           </Section>

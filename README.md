@@ -5,7 +5,9 @@ A multi-tenant restaurant operations platform with realistic seeded data. Two pe
 - **Corporate** (e.g. Priya Shah, VP of Operations, Taco Fiesta) sees every location of their brand, compares locations, and drills in.
 - **GM** (e.g. Mei Chen, General Manager, Downtown SJ) sees only their own location and acts on it (receives deliveries, replies to reviews).
 
-The software builder ("mini apps") will plug into the empty **Apps** slot in the sidebar.
+Mini apps live under **Apps** in the sidebar: corporate builds them by chatting with an agent (Build an app), approves a plan, connects outside services when needed, previews (including "View as" a GM) and publishes to roles × locations. Everyone uses them from the Apps list: press **Use**, fill in the inputs the app declared, and it opens. See `docs/mini-apps-tech-design.md` and `docs/agent-harness-design.md`.
+
+Testing the builder without spending tokens: `npx tsx scripts/mock-openai.ts` and set `OPENAI_BASE_URL=http://localhost:4010/v1` (it scripts a build of the competitor-research reference app in `src/miniapps/competitor-research`).
 
 ## Run it
 
@@ -13,8 +15,10 @@ The software builder ("mini apps") will plug into the empty **Apps** slot in the
 npm install
 # Postgres 16 (local or Supabase). Put the URL in .env:
 echo "DATABASE_URL=postgres://postgres@localhost:5433/platform" > .env
+cp .env.example .env    # then set DATABASE_URL and OPENAI_API_KEY (the only key you need)
 npm run db:reset        # create tables + seed (~25s)
-npm run build && npm start   # http://localhost:3000
+npm run build:runtime   # mini-app runtime host (npm run build does this automatically)
+npm run dev             # or: npm run build && npm start   → http://localhost:3000
 npm run test:isolation  # proves writes can't cross locations/tenants
 ```
 

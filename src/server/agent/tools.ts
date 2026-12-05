@@ -1,6 +1,9 @@
 import "server-only";
 import type { FunctionTool } from "openai/resources/responses/responses";
 import { client as sql } from "@/db";
+
+/** JSON param (the drizzle client passes json values through unserialized, so stringify + cast). */
+const j = (v: unknown) => sql`${JSON.stringify(v ?? null)}::jsonb`;
 import type { Ctx } from "../context";
 import { manifestSchema, RESOURCES, type Manifest } from "../apps/manifest";
 import { resources } from "../apps/resources";
@@ -152,7 +155,7 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       const m = session.approvedManifest;
       const [{ n }] = await sql`select coalesce(max(number), 0)::int + 1 as n from app_versions where app_id = ${session.appId}`;
       const [v] = await sql`insert into app_versions (tenant_id, app_id, number, files, manifest, bundle_js, bundle_css, status, notes, created_by)
-        values (${session.tenantId}, ${session.appId}, ${n}, ${sql.json(session.files)}, ${sql.json(m as never)}, ${built.js}, ${built.css}, 'ready', 'Built by the app builder', ${ctx.user.id}) returning id`;
+        values (${session.tenantId}, ${session.appId}, ${n}, ${j(session.files)}, ${j(m as never)}, ${built.js}, ${built.css}, 'ready', 'Built by the app builder', ${ctx.user.id}) returning id`;
       await sql`update apps set draft_version_id = ${v.id}, updated_at = now(),
         name = case when status = 'draft' then ${m.name} else name end,
         summary = case when status = 'draft' then ${m.summary} else summary end,

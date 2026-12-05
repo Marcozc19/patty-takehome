@@ -1,6 +1,9 @@
 import "server-only";
 import type { ResponseInputItem, ResponseFunctionToolCall } from "openai/resources/responses/responses";
 import { client as sql } from "@/db";
+
+/** JSON param (the drizzle client passes json values through unserialized, so stringify + cast). */
+const j = (v: unknown) => sql`${JSON.stringify(v ?? null)}::jsonb`;
 import type { Ctx } from "../context";
 import { openai, fastJson, aiConfigured, AGENT_MODEL } from "../ai/openai";
 import { RESOURCES } from "../apps/manifest";
@@ -165,7 +168,6 @@ async function answerWaiting(s: Session, output: unknown) {
   s.pending.closing = items;
 }
 
-declare module "./session" { interface Pending { closing?: ResponseInputItem[] } }
 
 // ── Intake classifier ────────────────────────────────────────────────────
 type Intake = { fit: "fits" | "missing_connection" | "missing_resource" | "needs_write_access" | "not_a_mini_app"; needs_connections: string[]; needs_resources: string[]; reason: string; smaller_alternative: string };
@@ -267,12 +269,12 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
     if (res.status === "incomplete") {
       input = [{ role: "developer", content: "Your last response was cut off (output limit). Write smaller pieces: one file per write_file call." }];
       // Any function calls in a cut-off response are unusable; answer them so the chain stays valid.
-      const calls = res.output.filter((o): o is ResponseFunctionToolCall => o.type === "function_call");
+      const calls = (res.output.filter((o) => o.type === "function_call") as unknown as ResponseFunctionToolCall[]);
       input = [...calls.map((c) => ({ type: "function_call_output" as const, call_id: c.call_id, output: JSON.stringify({ error: "Cut off before finishing. Try again in smaller pieces." }) })), ...input];
       continue;
     }
 
-    const calls = res.output.filter((o): o is ResponseFunctionToolCall => o.type === "function_call");
+    const calls = (res.output.filter((o) => o.type === "function_call") as unknown as ResponseFunctionToolCall[]);
     if (!calls.length) {
       // "Done" only counts after a passing build: nudge once if files changed since the last build.
       if (s.dirty || (Object.keys(s.files).length && s.state === "building")) {
@@ -312,7 +314,7 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
         stop = true;
       }
       results.push({ call_id: call.call_id, output: JSON.stringify(r.output ?? null) });
-      await logEvent(s.id, "tool_result", { name: call.name, callId: call.call_id, ok: !(r.output as { ok?: boolean })?.ok === false });
+      await logEvent(s.id, "tool_result", { name: call.name, callId: call.call_id, ok: (r.output as { ok?: boolean } | null)?.ok !== false });
     }
 
     if (waiting) {
@@ -324,9 +326,9 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
 
     // Stuck monitor, agent side (rules).
     if (s.buildFailStreak >= MAX_BUILD_FAILS) { await escalate(ctx, s, emit, { trigger: "build_failures", severity: "high" }, input); return; }
-    if (s.lastErrorSig && s.lastErrorSig.endsWith("#3")) { await escalate(ctx, s, emit, { trigger: "repeated_error", severity: "high" }, input); return; }
+    if (splitSig(s.lastErrorSig)[0] >= 3) { await escalate(ctx, s, emit, { trigger: "repeated_error", severity: "high" }, input); return; }
     if (s.turnsSincePreview >= HARD_NO_PREVIEW && s.approvedManifest) { await escalate(ctx, s, emit, { trigger: "no_preview_progress", severity: "medium" }, input); return; }
-    if (s.buildFailStreak === SOFT_BUILD_FAILS || s.lastErrorSig?.endsWith("#2")) {
+    if (s.buildFailStreak === SOFT_BUILD_FAILS || splitSig(s.lastErrorSig)[0] === 2) {
       input.push({ role: "developer", content: "Stuck check: the same build problems keep coming back. Step back, simplify the code (fewer files, simpler types), and if a feature is the cause, drop it and use ask_user to offer the builder a smaller version." });
     } else if (s.turnsSincePreview === SOFT_NO_PREVIEW && s.approvedManifest) {
       input.push({ role: "developer", content: "Progress check: no successful build for a while. Get a simple version building now, then improve it." });
@@ -336,14 +338,19 @@ async function loop(ctx: Ctx, s: Session, input: ResponseInputItem[], emit: Emit
   p.pendingInput = input;
 }
 
-declare module "./session" { interface Pending { pendingInput?: ResponseInputItem[] } }
 
 function trackBuild(s: Session, r: { buildOk?: boolean; buildError?: string }) {
   if (r.buildOk) { s.buildFailStreak = 0; s.lastErrorSig = null; s.turnsSincePreview = 0; return; }
   s.buildFailStreak++;
-  const sig = (r.buildError ?? "").split("\n")[0].replace(/:\d+:/g, ":").replace(/\d+/g, "#").slice(0, 160);
-  const [prev, count] = (s.lastErrorSig ?? "").split("#|");
-  s.lastErrorSig = prev === sig ? `${sig}#|${Number(count ?? 1) + 1}`.replace(/#\|(\d+)$/, (_m, n) => `#|${n}#${n}`) : `${sig}#|1`;
+  const sig = (r.buildError ?? "").split("\n")[0].replace(/\d+/g, "#").slice(0, 160);
+  const [count, prev] = splitSig(s.lastErrorSig);
+  s.lastErrorSig = `${prev === sig ? count + 1 : 1}|${sig}`;
+}
+/** lastErrorSig = "<times seen in a row>|<error signature>" */
+function splitSig(v: string | null): [number, string] {
+  if (!v) return [0, ""];
+  const i = v.indexOf("|");
+  return [Number(v.slice(0, i)), v.slice(i + 1)];
 }
 
 function summarizeArgs(name: string, args: Record<string, unknown>) {
@@ -407,7 +414,7 @@ async function writeEscalation(ctx: Ctx, s: Session, o: EscalationOpts & { probl
       trigger, severity, user_request, problem_summary, last_error, needed, turns, tokens_used)
     values (${ctx.tenantId}, ${ctx.tenant.name}, ${ctx.user.id}, ${ctx.user.email}, ${ctx.role}, ${s.appId}, ${app?.draft_version_id ?? null}, ${s.id},
       ${o.trigger}, ${o.severity}, ${s.userRequest}, ${o.problemSummary}, ${lastErr ? String((lastErr.payload as { detail?: string }).detail ?? "") : null},
-      ${o.needed ? sql.json(o.needed as never) : null}, ${s.turns}, ${s.tokens}) returning id`;
+      ${o.needed ? j(o.needed as never) : null}, ${s.turns}, ${s.tokens}) returning id`;
   return row.id as number;
 }
 

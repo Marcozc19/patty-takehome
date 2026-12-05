@@ -103,7 +103,11 @@ export function describeInput(def: InputDef, v: InputValue): string {
     const [y, m] = v.split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   }
-  if (def.type === "number") return def.unit === "$" ? `$${Number(v).toLocaleString()}` : `${v}${def.unit ? ` ${def.unit}` : ""}`;
+  if (def.type === "number") {
+    if (def.unit === "$") return `$${Number(v).toLocaleString()}`;
+    const unit = def.unit ? (Number(v) === 1 ? def.unit.replace(/s$/, "") : def.unit) : "";
+    return `${v}${unit ? ` ${unit}` : ""}`;
+  }
   const s = String(v);
   return s.length > 60 ? s.slice(0, 57) + "…" : s;
 }

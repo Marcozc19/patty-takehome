@@ -82,3 +82,57 @@ export async function getNewAppNotices(ctx: Ctx) {
 export async function markNoticeSeen(ctx: Ctx, id: number) {
   await sql`update app_notifications set seen_at = now() where id = ${id} and user_id = ${ctx.user.id}`;
 }
+
+export type AppListItem = {
+  id: number; name: string; summary: string; icon: string; status: string; builderName: string;
+  publishedAt: Date | null; updatedAt: Date; hasDraft: boolean; inputCount: number; audience: string;
+};
+
+/** The "Apps" page: apps this user can use (published + in audience). Corporate also sees drafts. */
+export async function listAppsForUser(ctx: Ctx): Promise<AppListItem[]> {
+  const isCorp = ctx.role === "corporate";
+  const rows = await sql`
+    select a.id, a.name, a.summary, a.icon, a.status, a.published_at, a.updated_at, a.draft_version_id, a.published_version_id,
+      u.name as builder_name, pv.manifest as published_manifest,
+      (select string_agg(distinct case when au.location_id is null then au.role::text || ':all' else au.role::text || ':' || l.name end, ',')
+         from app_audiences au left join locations l on l.id = au.location_id where au.app_id = a.id) as audience
+    from apps a join users u on u.id = a.created_by
+    left join app_versions pv on pv.id = a.published_version_id
+    where a.tenant_id = ${ctx.tenantId} and a.status <> 'archived'
+      and (${isCorp} or (a.status = 'published' and exists (
+        select 1 from app_audiences au where au.app_id = a.id and au.role = ${ctx.role}
+          and (au.location_id is null or au.location_id in ${sql(ctx.locationIds)}))))
+    order by a.status = 'published' desc, a.updated_at desc`;
+  return rows.map((r) => ({
+    id: r.id, name: r.name, summary: r.summary, icon: r.icon, status: r.status, builderName: r.builder_name,
+    publishedAt: r.published_at, updatedAt: r.updated_at,
+    hasDraft: Boolean(r.draft_version_id && r.draft_version_id !== r.published_version_id),
+    inputCount: Array.isArray(r.published_manifest?.inputs) ? r.published_manifest.inputs.length : 0,
+    audience: describeAudience(r.audience),
+  }));
+}
+
+function describeAudience(raw: string | null): string {
+  if (!raw) return "Not published";
+  const parts = raw.split(",");
+  const corp = parts.some((p) => p.startsWith("corporate"));
+  const gmAll = parts.includes("gm:all");
+  const gmSome = parts.filter((p) => p.startsWith("gm:") && p !== "gm:all").map((p) => p.slice(3));
+  const gm = gmAll ? "all GMs" : gmSome.length ? `GMs at ${gmSome.join(", ")}` : "";
+  return [corp ? "Corporate" : "", gm].filter(Boolean).join(" + ") || "Not published";
+}
+
+/** Everything the builder page needs. Corporate only. */
+export async function getBuilderApp(ctx: Ctx, appId: number) {
+  if (ctx.role !== "corporate") return null;
+  const [a] = await sql`select * from apps where id = ${appId} and tenant_id = ${ctx.tenantId}`;
+  if (!a) return null;
+  const audiences = await sql`select role, location_id from app_audiences where app_id = ${appId}`;
+  const versions = await sql`select id, number, created_at, notes from app_versions where app_id = ${appId} and status = 'ready' order by number desc limit 20`;
+  return {
+    id: a.id as number, name: a.name as string, summary: a.summary as string, icon: a.icon as string, status: a.status as string,
+    draftVersionId: (a.draft_version_id as number) ?? null, publishedVersionId: (a.published_version_id as number) ?? null,
+    audiences: audiences.map((r) => ({ role: r.role as "corporate" | "gm", locationId: (r.location_id as number) ?? null })),
+    versions: versions.map((v) => ({ id: v.id as number, number: v.number as number, createdAt: new Date(v.created_at).toISOString() })),
+  };
+}

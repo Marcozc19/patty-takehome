@@ -28,7 +28,11 @@ export async function loadVersion(versionId: number): Promise<VersionInfo | null
 export async function handleRpc(rawToken: string | null, method: string, params: Record<string, unknown>) {
   const token = verifyAppToken(rawToken);
   if (!token) throw new GatewayError("Session expired. Reload the app.");
-  const version = await loadVersion(token.versionId);
+  let version = await loadVersion(token.versionId);
+  if (version && (version.appId !== token.appId || version.tenantId !== token.tenantId)) {
+    versionCache.delete(token.versionId); // stale cache (e.g. database re-seeded); re-read once
+    version = await loadVersion(token.versionId);
+  }
   if (!version || version.appId !== token.appId || version.tenantId !== token.tenantId) throw new GatewayError("Unknown app version.");
   const ctx = await ctxForUser(token.sub);
   if (!ctx || ctx.tenantId !== token.tenantId) throw new GatewayError("User not found.");

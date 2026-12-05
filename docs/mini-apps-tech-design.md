@@ -74,7 +74,7 @@ App Gateway: verify token → ctxForUser(sub) → check manifest scopes → exec
 - `app_audiences` (role × location) controls the sidebar and access to the run page.
 
 ## 7. Agent harness (next)
-- Claude Sonnet 5.5 with tool use, streamed to the chat over SSE.
+- OpenAI Responses API with function calling (`gpt-6.2-sol` by default, `OPENAI_AGENT_MODEL`), streamed to the chat over SSE. Quick calls (intake, escalation notes, `platform.ai`) use `gpt-6-luna` (`OPENAI_FAST_MODEL`).
 - Loop: scope check → clarify (at most 2) → `propose_plan` (manifest, which becomes the plan card) → approval → build tools (`get_schema`, `write_file`, `read_file`, `build`, `request_connection`, `escalate`) → up to 5 fix attempts → escalate.
 - Context: SDK types, resource schemas, allowed components, design rules, the reference app (`src/miniapps/gm-bonus`).
 - Guardrails: token budgets; out-of-scope requests stopped at the scope check; `escalations` table plus a notification.

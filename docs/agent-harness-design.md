@@ -68,7 +68,7 @@ Each question raised in the kickoff, with the short answer and where the detail 
 
 The gateway is the single enforcement point: it checks the app's token and manifest before any data read, write or external call.
 
-**Stack:** as built in the platform repo — Next.js (App Router) + TypeScript, Drizzle on Postgres, Tailwind + shadcn-style components, esbuild compiler. Agent: Claude API with tool use (model per `mini-apps-tech-design.md`).
+**Stack:** as built in the platform repo — Next.js (App Router) + TypeScript, Drizzle on Postgres, Tailwind + shadcn-style components, esbuild compiler. Agent: OpenAI Responses API with function calling (model per `mini-apps-tech-design.md`).
 
 ## Mini app package contract
 
@@ -84,7 +84,7 @@ Every SDK call is a `postMessage` to the parent frame, which forwards it to the 
 
 ## Agent harness
 
-The harness is a server-side tool-use loop on the Claude API, streamed to the builder chat over SSE. It may only declare "done" after `build` passes and a preview renders. Each builder session is one row in `build_sessions`; every message and tool call is logged to `agent_events`.
+The harness is a server-side tool-use loop on the OpenAI Responses API, streamed to the builder chat over SSE. It may only declare "done" after `build` passes and a preview renders. Each builder session is one row in `build_sessions`; every message and tool call is logged to `agent_events`.
 
 **Loop**
 
@@ -125,7 +125,7 @@ There is exactly **one agent** — the builder agent that plans and writes the a
  ┌───────────────── Session controller (plain code): state, budgets, hand-offs ─────────────────┐
  │                                                                                               │
  │  Intake classifier ──in scope──▶  BUILDER AGENT  ⇄  build (deterministic; errors back)        │
- │  (1 LLM call)                    (Claude tool loop)                                           │
+ │  (1 LLM call)                    (OpenAI tool loop)                                           │
  │       │                                │ tool events                                          │
  │       │ out of scope                   ▼                                                      │
  │       │                          Stuck monitor ─────▶ Escalation writer                       │
@@ -139,7 +139,7 @@ There is exactly **one agent** — the builder agent that plans and writes the a
 | --- | --- | --- | --- |
 | Session controller | Code (state machine) | Events → next state: `intake`, `clarifying`, `planning`, `building`, `checking`, `preview`, `published`, `escalated` | Always; owns budgets and the event log |
 | Intake classifier | One LLM call (small, fast model) | Prompt + catalog → `{fit, needs_connections, needs_resources, reason}` | Once per new request |
-| Builder agent | Claude tool-use loop | Conversation + tools → file and manifest changes | Clarifying, planning and building |
+| Builder agent | OpenAI tool-calling loop | Conversation + tools → file and manifest changes | Clarifying, planning and building |
 | `build` | Code | Draft version → errors, console log | After each batch of edits, before every preview |
 | Stuck monitor | Rules + one small LLM call | Recent events and user messages → `{stuck, signal}` | After every agent turn and user message |
 | Escalation writer | One LLM call | Session events → `problem_summary`, `needed`, `severity` | When the controller escalates |
@@ -151,7 +151,7 @@ There is exactly **one agent** — the builder agent that plans and writes the a
 - Mini apps are small (one manifest, ~20 files). One agent with the whole app in context makes fewer mistakes than several agents passing pieces between them.
 - The checks that matter — typecheck, import policy, render, scope rules — are deterministic. Putting them in code makes them reliable and cheap; an LLM "reviewer agent" would be slower and less predictable.
 - One loop is easy to replay and debug from `agent_events`, which is also what the Patty team reads after an escalation.
-- No extra framework: the harness is the Claude API's tool use plus our own controller, roughly a few hundred lines.
+- No extra framework: the harness is the OpenAI API's function calling plus our own controller, roughly a few hundred lines.
 
 **When we would add agents (v2):** a security reviewer before publishing apps that read sensitive data; parallel sub-agents only if apps grow well beyond the package size limits.
 
@@ -311,3 +311,15 @@ Existing tables (`apps`, `app_versions`, `app_audiences`, `app_records`, `app_se
 - Allowlisted write actions into core data.
 - Named SQL over `app_api` views for apps the resources can't serve.
 - Templates gallery: publish an app as a template other tenants can install.
+
+## As built (Dec 5)
+
+Code: `src/server/agent/` (controller, tools, prompt, session), SSE endpoint `src/app/api/apps/[id]/agent/route.ts`, builder UI `src/components/apps/builder.tsx`.
+
+- **Controller** (`controller.ts`): plain-code state machine. Intake classifier (one structured-output call) → builder agent loop (Responses API, `previous_response_id` chaining so a plan approval can arrive in a later HTTP request) → rules-based stuck monitor → escalation writer (one structured-output call) → `escalations` row.
+- **Blocking tools**: `propose_plan` and `ask_user` end the HTTP request; the pending call is saved on `build_sessions.pending` and answered by the next action (approve / revise / answer). Results of other tool calls from the same turn are saved alongside so the conversation stays valid.
+- **Stuck rules** (as implemented): soft note at 3 consecutive build failures or the same error twice; escalate at 5 failures, the same error 3 times, 14 turns without a preview, an explicit "talk to a person", a second frustrated message, or the session budget (80 turns / 2.5M tokens). Long requests pause at 6 minutes with a Continue button rather than escalating.
+- **Render check**: the preview iframe reports runtime errors to the builder page, which sends them back to the agent automatically (at most 2 automatic fixes per build).
+- **Inputs layer** (new, per Marco): the manifest declares `inputs` (text, textarea, number, boolean, select, month, date, location). The run page shows them as the "Use" form; the server validates them (a picked location must be the user's own; its coordinates come from the platform) and passes them to the app as `platform.inputs`.
+- **Keys**: only `OPENAI_API_KEY` is needed to run. Google Places is requested from the builder through the Connect card when an app needs it; drafts get sample data until then. Publishing is blocked until required connections exist.
+- **Not built yet**: idle-after-error detection (needs a background job), the "same request rephrased 3 times" classifier, escalation alerting, version rollback UI.

@@ -1,6 +1,10 @@
 import "server-only";
 import { client as sql } from "@/db";
+
+/** JSON param (the drizzle client passes json values through unserialized, so stringify + cast). */
+const j = (v: unknown) => sql`${JSON.stringify(v ?? null)}::jsonb`;
 import type { Manifest } from "../apps/manifest";
+import type { ResponseInputItem } from "openai/resources/responses/responses";
 
 export type Pending = {
   previousResponseId?: string;
@@ -11,6 +15,9 @@ export type Pending = {
   frustration?: number;
   autoFixes?: number;
   nudged?: boolean;
+  /** Tool outputs that must go first in the next model call (closing an abandoned card, or a paused turn). */
+  closing?: ResponseInputItem[];
+  pendingInput?: ResponseInputItem[];
 };
 
 export type Session = {
@@ -41,28 +48,28 @@ export async function latestSession(tenantId: number, appId: number): Promise<Se
 
 export async function createSession(tenantId: number, appId: number, userId: number, seed?: { files: Record<string, string>; manifest: unknown }) {
   const [r] = await sql`insert into build_sessions (tenant_id, app_id, user_id, state, files, manifest, approved_manifest)
-    values (${tenantId}, ${appId}, ${userId}, ${seed ? "preview" : "intake"}, ${sql.json(seed?.files ?? {})},
-            ${seed ? sql.json(seed.manifest as never) : null}, ${seed ? sql.json(seed.manifest as never) : null}) returning *`;
+    values (${tenantId}, ${appId}, ${userId}, ${seed ? "preview" : "intake"}, ${j(seed?.files ?? {})},
+            ${seed ? j(seed.manifest as never) : null}, ${seed ? j(seed.manifest as never) : null}) returning *`;
   return shape(r);
 }
 
 export async function saveSession(s: Session) {
-  await sql`update build_sessions set state = ${s.state}, user_request = ${s.userRequest}, files = ${sql.json(s.files)},
-    manifest = ${s.manifest ? sql.json(s.manifest as never) : null}, approved_manifest = ${s.approvedManifest ? sql.json(s.approvedManifest as never) : null},
-    pending = ${sql.json(s.pending as never)}, turns = ${s.turns}, tokens = ${s.tokens}, build_fail_streak = ${s.buildFailStreak},
+  await sql`update build_sessions set state = ${s.state}, user_request = ${s.userRequest}, files = ${j(s.files)},
+    manifest = ${s.manifest ? j(s.manifest as never) : null}, approved_manifest = ${s.approvedManifest ? j(s.approvedManifest as never) : null},
+    pending = ${j(s.pending as never)}, turns = ${s.turns}, tokens = ${s.tokens}, build_fail_streak = ${s.buildFailStreak},
     last_error_sig = ${s.lastErrorSig}, turns_since_preview = ${s.turnsSincePreview}, updated_at = now()
     where id = ${s.id}`;
 }
 
 export async function logEvent(sessionId: number, type: string, payload: unknown) {
   const [r] = await sql`insert into agent_events (session_id, seq, type, payload)
-    values (${sessionId}, coalesce((select max(seq) from agent_events where session_id = ${sessionId}), 0) + 1, ${type}, ${sql.json(payload as never)})
+    values (${sessionId}, coalesce((select max(seq) from agent_events where session_id = ${sessionId}), 0) + 1, ${type}, ${j(payload as never)})
     returning id, seq`;
   return r as { id: number; seq: number };
 }
 
 export async function updateEvent(id: number, payload: unknown) {
-  await sql`update agent_events set payload = ${sql.json(payload as never)} where id = ${id}`;
+  await sql`update agent_events set payload = ${j(payload as never)} where id = ${id}`;
 }
 
 export type UiEvent = { id: number; seq: number; type: string; payload: Record<string, unknown>; createdAt: string };

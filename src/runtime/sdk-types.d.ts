@@ -71,7 +71,16 @@ declare module "@platform/sdk" {
 
   export interface Platform {
     context: PlatformContext;
-    data: { query<R extends ResourceName>(resource: R, params?: Resources[R]["params"]): Promise<Resources[R]["row"][]> };
+    data: {
+      query<R extends ResourceName>(resource: R, params?: Resources[R]["params"]): Promise<Resources[R]["row"][]>;
+      /**
+       * Run one of this app's own stored queries (declared in the manifest as `queries: [{ name, description, sql, params }]`).
+       * Pass the query's name and a value for each of its parameters; rows come back with the column names the query's SELECT gives.
+       * The SQL is fixed when the app is built: it can't be sent or changed at run time. Rows are always limited to what this
+       * user may see. Money columns ending in `_cents` are cents. At most 2,000 rows. Rejects with a plain message on failure.
+       */
+      run<T = Record<string, unknown>>(name: string, params?: Record<string, string | number | boolean | null>): Promise<T[]>;
+    };
     store<T extends object = Record<string, unknown>>(collection: string): Collection<T>;
     /** Resolved settings for the user's own location (GM) or brand defaults (corporate). */
     settings: Record<string, SettingValue>;
@@ -98,6 +107,9 @@ declare module "@platform/sdk" {
   // ── React hooks (preferred inside components) ──────────────────────────
   export function useData<R extends ResourceName>(resource: R, params?: Resources[R]["params"]):
     { data: Resources[R]["row"][] | undefined; loading: boolean; error: string | null; reload: () => void };
+  /** Hook form of platform.data.run: runs the stored query and re-runs it when the params change. */
+  export function useQuery<T = Record<string, unknown>>(name: string, params?: Record<string, string | number | boolean | null>):
+    { data: T[] | undefined; loading: boolean; error: string | null; reload: () => void };
   export function useCollection<T extends object = Record<string, unknown>>(collection: string, opts?: { where?: Partial<T>; locationId?: number }):
     { records: StoredRecord<T>[]; loading: boolean; error: string | null; reload: () => void; collection: Collection<T> };
 }

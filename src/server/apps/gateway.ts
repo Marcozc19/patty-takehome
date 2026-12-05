@@ -8,6 +8,7 @@ import { store } from "./store";
 import { proxyFetch } from "./connections";
 import { aiComplete } from "./ai";
 import { noteCall } from "./runs";
+import { runQuery } from "./queries";
 
 /**
  * The App Gateway: the single door between a sandboxed mini app and everything else.
@@ -61,6 +62,12 @@ async function dispatch(rawToken: string | null, method: string, params: Record<
       const fn = resources[resource];
       if (!fn) throw new GatewayError(`Unknown resource "${resource}".`);
       return fn(ctx, (params.params as Record<string, unknown>) ?? {});
+    }
+    case "data.run": {
+      // The app names one of its own stored queries; the SQL comes from the saved app version, never from the app.
+      const q = m.queries.find((x) => x.name === String(params.name));
+      if (!q) throw new GatewayError(`This app has no query called "${String(params.name)}". Its queries: ${m.queries.map((x) => x.name).join(", ") || "none"}.`);
+      return runQuery(ctx, q, (params.params as Record<string, unknown>) ?? {});
     }
     case "store.list": return store.list(scope, params as never);
     // In a preview (also under "View as") these save test data only: see store.ts.

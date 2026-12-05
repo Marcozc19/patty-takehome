@@ -55,6 +55,9 @@ export function PlanCard({ manifest: m, status, revision, reply, busy, onApprove
   // The technical side of the same plan (what the gateway enforces). Folded away: most builders never need it.
   const details: [string, React.ReactNode][] = [
     ["Reads", ["Locations", ...m.data.map((d) => RESOURCE_LABEL[d])].join(", ")],
+    ...((m.queries ?? []).length ? [["Custom lookups", (
+      <ul key="q" className="space-y-0.5">{m.queries.map((q) => <li key={q.name}>{q.description}</li>)}</ul>
+    )] as [string, React.ReactNode]] : []),
     ["Saves", m.collections.length ? (
       <ul className="space-y-0.5">{m.collections.map((c) => <li key={c.name}>{c.description || c.name} <span className="text-ink-3">({describeAccess(c.access)})</span></li>)}</ul>
     ) : "Nothing"],

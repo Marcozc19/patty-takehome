@@ -9,6 +9,8 @@ import { openai, fastJson, aiConfigured, AGENT_MODEL } from "../ai/openai";
 import { RESOURCES } from "../apps/manifest";
 import { PROVIDERS } from "../apps/connections";
 import { systemPrompt } from "./prompt";
+import { catalogGuide } from "../apps/query-catalog";
+import { queriesEnabled } from "../apps/queries-flag";
 import { TOOL_DEFS, runTool, isBlocking, type Emit } from "./tools";
 import { notifyTeam, supersedeDrafts } from "./tickets";
 import { latestSession, createSession, saveSession, acquireLock, releaseLock, logEvent, updateEvent, recentEvents, type Session } from "./session";
@@ -199,11 +201,11 @@ async function intake(ctx: Ctx, s: Session, text: string, emit: Emit): Promise<{
   try {
     r = await fastJson<Intake>({
       name: "intake",
-      system: `You screen requests for a restaurant platform's mini-app builder. A mini app is a small React tool (one screen) that can: read the organization's platform data (read-only resources: ${RESOURCES.join(", ")}), store its own records (simple collections), call these outside services through a proxy: ${Object.entries(PROVIDERS).map(([id, p]) => `${id} (${p.description})`).join("; ")}, and call an AI text model. It cannot: write to core platform data (orders, menus, purchase orders, schedules, payroll), run server code or scheduled/background jobs, call services not in the list (e.g. Toast POS, Yelp API, payroll systems), send emails/SMS, or be a large system.
+      system: `You screen requests for a restaurant platform's mini-app builder. A mini app is a small React tool (one screen) that can: read the organization's platform data (read-only resources: ${RESOURCES.join(", ")}${queriesEnabled() ? `; and when those are not enough, its own read-only queries (joins and groupings by any column, e.g. by hour of day, by item, by employee) over these tables:\n${catalogGuide()}\n` : ""}), store its own records (simple collections), call these outside services through a proxy: ${Object.entries(PROVIDERS).map(([id, p]) => `${id} (${p.description})`).join("; ")}, and call an AI text model. It cannot: write to core platform data (orders, menus, purchase orders, schedules, payroll), run server code or scheduled/background jobs, call services not in the list (e.g. Toast POS, Yelp API, payroll systems), send emails/SMS, or be a large system.
 Classify the request:
 - fits: can be built with the above.
 - missing_connection: needs an outside service that is NOT in the list above (put it in needs_connections). A service in the list is never missing, even if it isn't connected yet or needs another listed service: the builder connects those during the build, so that request fits. A partial version may still be buildable.
-- missing_resource: needs platform data not in the resources (put it in needs_resources).
+- missing_resource: needs platform data ${queriesEnabled() ? "that is in neither the resources nor any column of the tables above (a different grouping or join of data that IS there fits)" : "not in the resources"} (put it in needs_resources).
 - needs_write_access: needs writes to core data or server/scheduled code.
 - not_a_mini_app: an unreasonable request that gets rejected outright: not a restaurant tool at all, or far too large to be one small tool (e.g. "build a version of Linux", "build a full POS", "write my essay"). Use this only when the request is clearly off; a real restaurant tool that is merely missing a service or data is one of the classes above.
 reason: one plain sentence addressed to the requester. smaller_alternative: one sentence describing a mini app that could be built instead (empty if fits).`,

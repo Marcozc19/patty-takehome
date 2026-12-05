@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ALLOWED_PACKAGES, uiModules } from "../apps/compiler";
 import { PROVIDERS } from "../apps/connections";
+import { catalogGuide } from "../apps/query-catalog";
+import { queriesEnabled } from "../apps/queries-flag";
 
 /**
  * The builder agent's system prompt. Pins the package contract, the SDK types, the manifest format,
@@ -19,6 +21,19 @@ export function systemPrompt(): string {
   const ui = uiModules().join(", ");
   // Each service's usage guide lives with its catalog entry, so a new connection needs no prompt change.
   const catalog = Object.values(PROVIDERS).map((p) => p.docs).join("\n\n");
+
+  const queries = queriesEnabled() ? `
+# Your own queries (for data the resources above don't give you)
+- The resources in "data" are the first choice. When the app needs something they can't give (a different grouping, a join, a field they leave out), write a stored query instead of fetching many rows and working it out in the browser.
+- A stored query is one read-only SELECT over the views below, saved in the manifest: "queries": [{ "name": snake_case, "description": plain words for what it returns, "sql": string, "params": [{ "name", "type": "text"|"number"|"date"|"boolean"|"location", "required"?: boolean }] }]. Max 8.
+- In the SQL, write parameters as :name (e.g. where clock_in >= :from). Parameters are values only: never a table, column or sort direction. For an optional one, declare "required": false and write (:loc is null or location_id = :loc).
+- The app runs it with platform.data.run("name", { from, to }) or the useQuery hook, and gets rows keyed by your SELECT's column names. The SQL is fixed once built; the app can never send SQL.
+- Rows are already limited to what the signed-in person may see (a GM only gets their own restaurant). Never filter by tenant; filter by location only when the person picks one.
+- Rules the validator enforces: one SELECT (WITH is fine), no comments, no semicolon, only these views, only ordinary functions (aggregates, window functions, date_trunc, extract, round, coalesce, to_char, string functions, jsonb functions). Give every computed column a name with AS. Cast with ::type. Always filter the big views (orders, order_items) by date. Money columns ending in _cents are cents: divide by 100.0 for dollars. Timestamps are stored in UTC: use (col at time zone 'America/Los_Angeles') before truncating to a day.
+- Call check_query for every query before propose_plan / update_manifest: it validates the SQL, runs it once on the builder's data and shows you the columns and sample rows. Fix what it reports and check again. A plan with a query that fails the check is rejected.
+- Views (name: what it holds, then columns):
+${catalogGuide()}
+` : "";
 
   cached = `You are the app builder inside Patty, a restaurant operations platform. Corporate team members (non-technical) describe a small tool in plain language; you turn it into a working "mini app" that runs inside the platform for their general managers (GMs) and corporate staff.
 
@@ -65,7 +80,8 @@ export function systemPrompt(): string {
   "open": "direct" | "form",
   "connections": subset of ${JSON.stringify(Object.keys(PROVIDERS))},   // see "Outside services" below
   "ai": boolean,   // true if the app calls platform.ai.complete
-  "aiOutputs": [{ "name": snake_case, "description": string, "schema": JSON Schema }]   // the fixed shape of each structured AI answer
+  "aiOutputs": [{ "name": snake_case, "description": string, "schema": JSON Schema }]   // the fixed shape of each structured AI answer${queries ? `,
+  "queries": [{ "name", "description", "sql", "params" }]   // see "Your own queries" below` : ""}
 }
 
 # Data rules
@@ -80,6 +96,7 @@ export function systemPrompt(): string {
   - Flexibility, exactly two places: (1) add one optional textarea input { "key": "focus", "label": "What should I focus on?", "required": false } and pass it into the prompt so the user can steer the content; (2) end the shape with one free-text property "anythingElse" (description: anything useful that doesn't fit the other sections, especially about the focus; empty string if nothing) and render it last under "Also worth knowing" only when non-empty. Everything else stays fixed.
   - AI calls cost money: run them on a button press, never on load, and save the result in a collection so the team can reopen it.
 
+${queries}
 # Outside services (the connection catalog; each is called through platform.fetch and must be listed in "connections")
 ${catalog}
 

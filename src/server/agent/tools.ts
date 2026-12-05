@@ -9,6 +9,10 @@ import { manifestSchema, RESOURCES, type Manifest } from "../apps/manifest";
 import { resources } from "../apps/resources";
 import { PROVIDERS, getConnection, managedAvailable } from "../apps/connections";
 import { compileApp } from "../apps/compiler";
+import { checkQuery } from "../apps/queries";
+import { queriesEnabled } from "../apps/queries-flag";
+import { getPeriod } from "../period";
+import type { QueryDef } from "../apps/query-validate";
 import type { Session } from "./session";
 
 /**
@@ -38,6 +42,17 @@ export const TOOL_DEFS: FunctionTool[] = [
     description: "Replace the manifest after approval (e.g. new setting or input). If it adds data, collections, connections or AI, the builder must approve it again.",
     parameters: { type: "object", properties: { manifest: { type: "object", description: "The full new manifest." } }, required: ["manifest"] },
   },
+  // Stored queries are switched on with APP_QUERIES=1 (see queries-flag.ts); without it the agent never hears of them.
+  ...(queriesEnabled() ? [{
+    type: "function" as const, name: "check_query", strict: false,
+    description: "Validate one stored query and try it on the builder's data. Returns the result columns and a few sample rows, or the problems to fix. Call it for every query before putting it in the manifest.",
+    parameters: { type: "object", properties: {
+      name: { type: "string", description: "snake_case name the app will call" },
+      description: { type: "string", description: "Plain words: what it returns" },
+      sql: { type: "string", description: "One SELECT over the catalog views, parameters written as :name" },
+      params: { type: "array", description: "Declared parameters", items: { type: "object", properties: { name: { type: "string" }, type: { type: "string", enum: ["text", "number", "date", "boolean", "location"] }, required: { type: "boolean" } }, required: ["name", "type"] } },
+    }, required: ["name", "description", "sql", "params"] },
+  }] : []),
   fn("list_files", "List the app's files with sizes.", {}),
   fn("read_file", "Read one of the app's files.", { path: str("e.g. App.tsx or components/Map.tsx") }),
   fn("write_file", "Create or overwrite a file with its full contents.", { path: str("e.g. App.tsx or components/Map.tsx"), content: str("Full file contents") }),
@@ -105,6 +120,17 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
     case "update_manifest": {
       const v = validateManifest(args.manifest);
       if (!v.ok) return { output: { ok: false, errors: v.errors, hint: "Fix these and call the tool again." } };
+      // Every stored query is checked against the database before a plan that contains it can be saved.
+      if (v.manifest.queries.length) {
+        if (!queriesEnabled()) return { output: { ok: false, errors: ["Stored queries aren't available. Use the resources in \"data\" and remove \"queries\"."] } };
+        const { asOf } = await getPeriod();
+        const problems: string[] = [];
+        for (const q of v.manifest.queries) {
+          const c = await checkQuery(ctx, q as QueryDef, asOf);
+          if (!c.ok) problems.push(...c.errors.map((e) => `queries.${q.name}: ${e}`));
+        }
+        if (problems.length) return { output: { ok: false, errors: problems, hint: "Fix these queries (use check_query to try them) and call the tool again." } };
+      }
       if (name === "update_manifest" && session.approvedManifest && !widens(session.approvedManifest, v.manifest)) {
         session.manifest = v.manifest; session.approvedManifest = v.manifest; session.dirty = true;
         await emit("step", { label: "Updated the plan", tool: name, status: "ok" });
@@ -113,6 +139,15 @@ export async function runTool(name: string, args: Record<string, unknown>, env: 
       session.manifest = v.manifest;
       session.state = "awaiting_approval";
       return { output: null, block: true };
+    }
+    case "check_query": {
+      if (!queriesEnabled()) return { output: { error: "Stored queries aren't available." } };
+      const params = Array.isArray(args.params) ? args.params : [];
+      const def = { name: String(args.name ?? "query"), description: String(args.description ?? ""), sql: String(args.sql ?? ""), params } as QueryDef;
+      const { asOf } = await getPeriod();
+      const c = await checkQuery(ctx, def, asOf);
+      await emit("step", { label: c.ok ? `Checked a data query (${def.name})` : `A data query needs fixing (${def.name})`, tool: name, status: c.ok ? "ok" : "error" });
+      return { output: c.ok ? { ok: true, columns: c.columns, sampleRows: c.sampleRows.map((r) => clip(r)), rowsInTrial: c.rowCount, triedWith: c.triedWith, note: "Add it to \"queries\" in the manifest exactly as checked." } : { ok: false, errors: c.errors } };
     }
     case "list_files":
       return { output: Object.entries(session.files).map(([p, c]) => ({ path: p, bytes: c.length })) };

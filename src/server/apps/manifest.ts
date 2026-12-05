@@ -3,6 +3,7 @@
  * approved by the builder, and enforced by the gateway on every call.
  */
 import { z } from "zod";
+import { PARAM_TYPES, validateQuery, MAX_SQL_LENGTH } from "./query-validate";
 
 export const RESOURCES = ["locations", "reviews", "sales_daily", "menu", "pnl", "purchases", "labor_daily"] as const;
 export const PROVIDERS = ["google_places", "web_menus"] as const; // ids of the entries in the connection catalog (connections.ts)
@@ -122,6 +123,26 @@ export function strictAiSchema(node: unknown): Record<string, unknown> {
   return n;
 }
 
+/**
+ * Stored queries: read-only SQL over the data catalog (query-catalog.ts), written by the builder agent when the app is
+ * built and saved here with the app version. At run time the app only names a query and passes values for its
+ * parameters (`platform.data.run("weekly_hours", { from, to })`); it can't send SQL. The validator runs on every save.
+ */
+const querySchema = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]*$/).max(40),
+  description: z.string().min(3).max(200), // plain words: what it returns
+  sql: z.string().min(1).max(MAX_SQL_LENGTH),
+  params: z.array(z.object({
+    name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(40),
+    type: z.enum(PARAM_TYPES),
+    required: z.boolean().default(true),
+    description: z.string().max(120).optional(),
+  })).max(8).default([]),
+}).superRefine((q, ctx) => {
+  const v = validateQuery(q);
+  if (!v.ok) for (const message of v.errors.slice(0, 8)) ctx.addIssue({ code: "custom", message, path: ["sql"] });
+});
+
 export const manifestSchema = z.object({
   name: z.string().min(2).max(60),
   icon: z.string().default("Boxes"), // lucide icon name
@@ -140,6 +161,7 @@ export const manifestSchema = z.object({
   connections: z.array(z.enum(PROVIDERS)).default([]),
   ai: z.boolean().default(false),
   aiOutputs: z.array(aiOutputSchema).max(5).default([]),
+  queries: z.array(querySchema).max(8).default([]),
   /**
    * What happens when someone opens the app.
    *  - "direct": straight into the app with the defaults (the user's own location, the current period); the inputs

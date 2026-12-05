@@ -47,8 +47,11 @@ async function main() {
     await tx`create index app_records_scope_idx on app_records (tenant_id, app_id, collection, location_id)`;
     let copied = 0;
     if (t) {
-      const res = await tx`insert into app_records (id, tenant_id, app_id, collection, location_id, data, created_by, created_at, updated_at)
-        select id, tenant_id, app_id, collection, location_id, data, created_by, created_at, updated_at from app_records_old`;
+      // Older tables may predate the `test` flag (preview data); keep it when it is there.
+      const [hasTest] = await tx`select 1 from information_schema.columns
+        where table_schema = current_schema() and table_name = 'app_records_old' and column_name = 'test'`;
+      const res = await tx`insert into app_records (id, tenant_id, app_id, collection, location_id, data, created_by, created_at, updated_at, test)
+        select id, tenant_id, app_id, collection, location_id, data, created_by, created_at, updated_at, ${hasTest ? tx`test` : tx`false`} from app_records_old`;
       copied = res.count;
       await tx`select setval(pg_get_serial_sequence('app_records', 'id'), (select coalesce(max(id), 0) + 1 from app_records), false)`;
       await tx`drop table app_records_old`;

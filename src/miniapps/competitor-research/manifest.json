@@ -4,38 +4,221 @@
   "type": "explorer",
   "summary": "See restaurants competing near a location on a map and compare their menus and prices to ours.",
   "about": {
-    "uses": ["Google Maps: nearby restaurants, ratings and price levels", "Our menu and prices", "AI to compare menus"],
-    "youChoose": ["A location (or latitude/longitude)", "How far to look", "What to focus on (optional)"],
-    "youGet": ["A map and list of nearby competitors", "An AI comparison of a competitor's menu and prices against ours", "Notes and pins your team can share"]
+    "uses": [
+      "Google Maps: nearby restaurants, ratings, price ranges, what they serve and recent guest reviews",
+      "Our menu and prices",
+      "AI to compare their menu and prices with ours"
+    ],
+    "youChoose": [
+      "A location (or latitude/longitude)",
+      "How far to look",
+      "What to focus on (optional)"
+    ],
+    "youGet": [
+      "A map and list of nearby competitors",
+      "For each one: who is cheaper (with the numbers), what we both sell, what they have that we don't, what their guests praise and complain about, and three moves for us",
+      "Saved comparisons, notes and pins your team can share"
+    ]
   },
   "roles": {
     "corporate": "Can research around any location or coordinates and sees everyone's notes.",
     "gm": "Researches around their own store and keeps notes for their location."
   },
-  "data": ["menu"],
+  "data": [
+    "menu"
+  ],
   "collections": [
     {
       "name": "competitor_notes",
       "description": "Notes and pins on competitors",
       "schema": {
         "type": "object",
-        "required": ["placeId", "name", "note", "pinned"],
+        "required": [
+          "placeId",
+          "name",
+          "note",
+          "pinned"
+        ],
         "properties": {
-          "placeId": { "type": "string", "maxLength": 200 },
-          "name": { "type": "string", "maxLength": 200 },
-          "note": { "type": "string", "maxLength": 2000 },
-          "pinned": { "type": "boolean" }
+          "placeId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "pinned": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "comparisons",
+      "description": "Saved menu and price comparisons, one per competitor, shared with the team",
+      "schema": {
+        "type": "object",
+        "required": [
+          "placeId",
+          "name",
+          "comparedOn",
+          "theirPrices",
+          "ourPrices",
+          "sources",
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "comparedOn": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "theirPrices": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "ourPrices": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pricePosition",
+              "priceEvidence",
+              "summary",
+              "theirMenu",
+              "overlap",
+              "gaps",
+              "guestsPraise",
+              "guestsComplain",
+              "opportunities"
+            ],
+            "properties": {
+              "pricePosition": {
+                "type": "string",
+                "enum": [
+                  "cheaper",
+                  "similar",
+                  "pricier",
+                  "unknown"
+                ]
+              },
+              "priceEvidence": {
+                "type": "string",
+                "maxLength": 600
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "theirMenu": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "overlap": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "gaps": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "guestsPraise": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "guestsComplain": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "opportunities": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              }
+            }
+          }
+        }
       }
     }
   ],
   "settings": [],
   "inputs": [
-    { "key": "center", "label": "Location", "type": "location", "required": true, "allowCustomCoordinates": true, "description": "One of your locations, or any latitude/longitude." },
-    { "key": "radiusMiles", "label": "Radius", "type": "number", "required": true, "default": 1, "min": 0.25, "max": 10, "unit": "miles" },
-    { "key": "focus", "label": "What to focus on", "type": "textarea", "required": false, "placeholder": "e.g. burrito prices, lunch combos, vegetarian options" }
+    {
+      "key": "center",
+      "label": "Location",
+      "type": "location",
+      "required": true,
+      "allowCustomCoordinates": true,
+      "description": "One of your locations, or any latitude/longitude."
+    },
+    {
+      "key": "radiusMiles",
+      "label": "Radius",
+      "type": "number",
+      "required": true,
+      "default": 1,
+      "min": 0.25,
+      "max": 10,
+      "unit": "miles"
+    },
+    {
+      "key": "focus",
+      "label": "What to focus on",
+      "type": "textarea",
+      "required": false,
+      "placeholder": "e.g. burrito prices, lunch combos, vegetarian options"
+    }
   ],
-  "connections": ["google_places"],
+  "connections": [
+    "google_places"
+  ],
   "ai": true
 }

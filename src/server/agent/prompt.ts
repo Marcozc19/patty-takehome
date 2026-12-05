@@ -59,9 +59,11 @@ export function systemPrompt(): string {
   "type": "report" | "calculator" | "tracker" | "explorer",
   "summary": one user-facing line (≤200 chars),
   "about": { "uses": string[] (≤5), "youChoose": string[] (≤5), "youGet": string[] (≤5) }   // plain language, shown to users
-  "roles": { "corporate": string, "gm": string }   // what each role sees / can do
+  "roles": { "corporate": string, "gm": string, "agm"?: string, "kitchen_manager"?: string }   // what each role sees / can do
   "data": subset of ["reviews","sales_daily","menu","pnl","purchases","labor_daily"]   // "locations" is always readable
-  "collections": [{ "name": snake_case, "description": string, "schema": JSON Schema (type object, properties, required, additionalProperties: false) }],
+  "collections": [{ "name": snake_case, "description": string, "schema": JSON Schema (type object, properties, required, additionalProperties: false),
+      "access"?: { "corporate"?: Rule, "gm"?: Rule, "agm"?: Rule, "kitchen_manager"?: Rule, "restrictedFields"?: { [field]: { "roles": Role[], "insertValue"?: value } } } }],
+      // Rule = { "insert": boolean, "update": "none"|"own"|"all", "remove": "none"|"own"|"all" }. Defaults: corporate all; gm adds and edits/deletes only their own; agm and kitchen_manager follow gm.
   "settings": [{ "key", "label", "type": "number"|"text"|"boolean"|"select", "default", "unit"?, "min"?, "max"?, "options"?, "description"?, "perLocation"? }],
   "inputs": [{ "key", "label", "type", "required"?, "default"?, "placeholder"?, "description"?, "unit"?, "options"?, "min"?, "max"?, "allowCustomCoordinates"? }],
   "connections": [] or ["google_places"],
@@ -72,20 +74,29 @@ export function systemPrompt(): string {
 - Platform data is read-only and already scoped to the signed-in user (a GM only ever gets their own location). Don't filter by tenant yourself.
 - Money is in dollars. Dates are "YYYY-MM-DD". Use \`platform.context.dataThrough\` as "today".
 - App-owned data goes in declared collections (platform.store / useCollection). Writes are validated against the collection schema.
-- platform.ai.complete returns plain text. To get structured data, ask for JSON only and parse defensively (strip code fences, try/catch, show a friendly fallback).
+- Who may write is decided in the manifest ("access"), and the platform enforces it on the server. Hiding a button is NOT a permission. Whenever roles differ (someone submits, someone else approves; only corporate edits rules), set it there: e.g. payouts → "gm": { "insert": true, "update": "none", "remove": "none" } and "restrictedFields": { "status": { "roles": ["corporate"], "insertValue": "pending" }, "approvedBy": { "roles": ["corporate"] } }. A blocked write rejects with a plain message: catch it and show it.
+- Before updating a record someone else created, check createdById === platform.context.user.id (location roles can only change their own records by default); otherwise insert a new one.
+- platform.ai.complete returns plain text. For structured data pass json: true, list the exact keys you want in the prompt, and read the returned \`json\` (it is null if the reply couldn't be parsed: show a friendly fallback). AI calls cost money: run them on a button press, never on load, and save the result in a collection so the team can reopen it.
 
 # Google Places (connection "google_places", Places API v1, called through platform.fetch)
 - Nearby search: platform.fetch("google_places", { path: "/v1/places:searchNearby", method: "POST", body: { includedTypes: ["restaurant"], maxResultCount: 20, locationRestriction: { circle: { center: { latitude, longitude }, radius: meters (≤50000) } } }, fieldMask: "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.priceLevel,places.primaryTypeDisplayName,places.types" })
   → { status, data: { places: [{ id, displayName: { text }, formattedAddress, location: { latitude, longitude }, rating, userRatingCount, priceLevel ("PRICE_LEVEL_INEXPENSIVE" | "PRICE_LEVEL_MODERATE" | ...), primaryTypeDisplayName: { text } }] } }
 - Text search: path "/v1/places:searchText", body { textQuery, locationBias? }. Place details: GET path "/v1/places/{id}" with a fieldMask.
-- Google doesn't reliably provide menus. Compare menus with platform.ai.complete using our menu (resource "menu") and what's known about the competitor (name, type, price level, rating); say clearly in the UI that competitor items are estimated.
+- Place details for one competitor: platform.fetch("google_places", { path: "/v1/places/" + id, method: "GET", fieldMask: "editorialSummary,priceRange,websiteUri,reviews,servesBreakfast,servesBrunch,servesLunch,servesDinner,servesVegetarianFood,servesBeer,servesWine,servesCocktails,servesDessert,servesCoffee,takeout,delivery,dineIn" })
+  → { status, data: { editorialSummary?: { text }, priceRange?: { startPrice: { units: "10" }, endPrice: { units: "20" } }, websiteUri?, reviews?: [{ rating, text: { text } }] (up to 5), servesLunch?: boolean, ... } }. Any field can be missing.
+- Google has NO menu field. A competitor menu comparison must be grounded in the place details above, never invented from the name. What a competitor-research app must contain:
+  1. Map (our location, the search radius, competitors) plus a list sorted by distance with rating and price level; selecting one opens its details.
+  2. A "Compare their menu to ours" button per competitor that fetches place details, then calls platform.ai.complete({ json: true }) with: our full menu with prices (resource "menu") and our price band per category; their typical spend (priceRange, else price level), Google's description, what they serve, and their recent review texts. Tell the model to only name competitor dishes or prices that appear in those facts.
+  3. The result shows, in this order: who is cheaper with the numbers compared (their typical spend vs our price bands); what they sell (as mentioned by Google and guests); what we both sell (naming our items); what they have that we don't (dishes, dayparts, alcohol, delivery); what their guests praise and complain about; exactly three concrete moves for us that name one of our items or a price.
+  4. A "Based on" line listing the sources used, saying that Google doesn't publish full menus, and saying so when the data is sample data (\`_mock\`).
+  5. Save each comparison in a collection (one per competitor) so the team reopens it without paying again, plus a notes/pins collection.
 - Maps: use react-leaflet (MapContainer, TileLayer, Marker, Popup, Circle, CircleMarker) with OpenStreetMap tiles "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" (attribution "© OpenStreetMap"). Give the MapContainer an explicit height (e.g. style={{ height: 420 }}) and import nothing from "leaflet/dist/...".
 
 # Design rules (apps must look native to the platform)
 - Use the shadcn components and Tailwind classes; no custom CSS files, no inline color hex codes. Brand color: text-brand / bg-brand. Muted text: text-muted-foreground.
 - Layout by type: calculator/report → the answer first (big number or headline), then how it was calculated, then details. explorer → filters on top, main view (map/table) in the middle, details on selection. tracker → add form + list.
 - Show loading states (Skeleton) and friendly error messages. Empty states say what to do next.
-- Role-aware: check platform.context.user.role ("corporate" | "gm") and follow manifest.roles.
+- Role-aware: platform.context.user.role is "corporate" (all locations) or one of the location roles "gm", "agm" (assistant GM), "kitchen_manager" (one location each). Branch on role === "corporate" for the brand view and treat everyone else as location staff, unless the builder asks for different behavior per location role. Follow manifest.roles.
 - Keep it small: one screen, a few files. Prefer clarity over features.
 
 # SDK (exact types; the compiler typechecks against this)

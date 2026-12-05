@@ -84,7 +84,11 @@ declare module "@platform/sdk" {
     inputs: Record<string, InputValue>;
     /** Call an external service through the platform proxy. The API key is added server-side. */
     fetch<T = unknown>(connection: string, req: FetchRequest): Promise<FetchResponse<T>>;
-    ai: { complete(req: { prompt: string; system?: string; maxTokens?: number }): Promise<{ text: string }> };
+    /**
+     * Text-only AI helper (no tools, no data access). Pass `json: true` to get one JSON object back: describe the keys you
+     * want in the prompt, then read `json` (null if the model's reply couldn't be parsed — show a friendly fallback).
+     */
+    ai: { complete(req: { prompt: string; system?: string; maxTokens?: number; json?: boolean }): Promise<{ text: string; json?: unknown }> };
   }
   export const platform: Platform;
 

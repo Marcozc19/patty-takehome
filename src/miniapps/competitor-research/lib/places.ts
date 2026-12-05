@@ -47,3 +47,46 @@ export async function nearbyRestaurants(center: PlaceInput, radiusMiles: number)
 }
 
 export const priceLabel = (p: number | null) => (p === null ? "—" : p === 0 ? "Free" : "$".repeat(p));
+
+/** What Google knows about one competitor beyond the map pin. Google has no menu field, so these are the real signals we compare on. */
+export type PlaceDetails = {
+  description: string | null;
+  priceRange: { low: number; high: number } | null;
+  offers: string[];
+  website: string | null;
+  reviews: { rating: number; text: string }[];
+  sample: boolean;
+};
+
+type ApiDetails = {
+  editorialSummary?: { text?: string }; websiteUri?: string;
+  priceRange?: { startPrice?: { units?: string }; endPrice?: { units?: string } };
+  reviews?: { rating?: number; text?: { text?: string } }[];
+  _mock?: boolean; error?: { message?: string };
+} & Record<string, unknown>;
+
+const OFFERS: [string, string][] = [
+  ["servesBreakfast", "breakfast"], ["servesBrunch", "brunch"], ["servesLunch", "lunch"], ["servesDinner", "dinner"],
+  ["servesVegetarianFood", "vegetarian dishes"], ["servesBeer", "beer"], ["servesWine", "wine"], ["servesCocktails", "cocktails"],
+  ["servesDessert", "dessert"], ["servesCoffee", "coffee"], ["takeout", "takeout"], ["delivery", "delivery"], ["dineIn", "dine-in"],
+];
+
+/** Place Details through the platform proxy: description, price range, what they serve, and recent guest reviews. */
+export async function placeDetails(placeId: string): Promise<PlaceDetails> {
+  const res = await platform.fetch<ApiDetails>("google_places", {
+    path: `/v1/places/${placeId}`,
+    method: "GET",
+    fieldMask: ["editorialSummary", "priceRange", "websiteUri", "reviews", ...OFFERS.map(([k]) => k)].join(","),
+  });
+  if (res.status >= 400) throw new Error(res.data?.error?.message ?? `Google Maps returned ${res.status}`);
+  const d = res.data ?? {};
+  const low = Number(d.priceRange?.startPrice?.units), high = Number(d.priceRange?.endPrice?.units);
+  return {
+    description: d.editorialSummary?.text ?? null,
+    priceRange: Number.isFinite(low) && low > 0 ? { low, high: Number.isFinite(high) && high > 0 ? high : low } : null,
+    offers: OFFERS.filter(([k]) => d[k] === true).map(([, label]) => label),
+    website: d.websiteUri ?? null,
+    reviews: (d.reviews ?? []).filter((r) => r.text?.text).slice(0, 5).map((r) => ({ rating: r.rating ?? 0, text: r.text!.text!.slice(0, 500) })),
+    sample: Boolean(d._mock),
+  };
+}

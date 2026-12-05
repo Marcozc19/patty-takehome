@@ -145,11 +145,39 @@ export async function proxyFetch(ctx: Ctx, appId: number, provider: string, req:
 }
 
 // ── deterministic mock for offline demos (MOCK_PROVIDERS=1 and no key) ────
+const MOCK_NAMES = ["Chipotle Mexican Grill", "Taqueria La Bamba", "Tacos El Gordo", "Sweetgreen", "Cava", "El Farolito", "Qdoba", "Pollo Loco", "Tender Greens", "Mendocino Farms", "Taco Bell Cantina", "La Victoria Taqueria"];
+
+/** Sample Place Details (same shape as Google's) so the comparison works in a draft before the key is connected. */
+function mockPlaceDetails(id: string) {
+  const i = Number(id.split("_").pop()) || 0;
+  const name = MOCK_NAMES[i % MOCK_NAMES.length];
+  const cheap = i % 2 === 0, mexican = i % 3 !== 0;
+  const review = (rating: number, text: string) => ({ rating, text: { text }, relativePublishTimeDescription: "a month ago" });
+  return {
+    id, displayName: { text: name }, websiteUri: "https://example.com/" + name.toLowerCase().replace(/[^a-z]+/g, "-"),
+    editorialSummary: { text: mexican ? "Counter-serve spot for burritos, tacos and bowls, with a salsa bar and quick lunch service." : "Fast-casual chain known for salads, grain bowls and seasonal sides." },
+    priceLevel: cheap ? "PRICE_LEVEL_INEXPENSIVE" : "PRICE_LEVEL_MODERATE",
+    priceRange: { startPrice: { currencyCode: "USD", units: cheap ? "10" : "15" }, endPrice: { currencyCode: "USD", units: cheap ? "15" : "25" } },
+    servesLunch: true, servesDinner: true, servesBreakfast: i % 4 === 0, servesVegetarianFood: true, servesBeer: i % 2 === 1, servesDessert: i % 3 === 0,
+    takeout: true, delivery: true, dineIn: true,
+    reviews: mexican
+      ? [review(5, "The super burrito is huge for the price and the al pastor tacos are the best around. Breakfast burritos on weekends too."),
+         review(4, "Love the salsa bar and the $9.99 two-taco lunch combo. Line moves fast at noon."),
+         review(2, "Order was wrong twice on delivery and the chips were stale. Guac costs extra.")]
+      : [review(5, "Harvest bowl and the seasonal sides are great. Lots of vegetarian and vegan options."),
+         review(4, "A bit pricey at around $16 a bowl but portions are fair and the app ordering is quick."),
+         review(2, "Ran out of chicken at 1pm and the wait was 20 minutes.")],
+    _mock: true,
+  };
+}
+
 function mockPlaces(req: FetchReq, ctx: Ctx) {
+  const details = /^\/v1\/places\/([A-Za-z0-9_-]+)$/.exec(req.path);
+  if (details) return mockPlaceDetails(details[1]);
   const body = (req.body ?? {}) as { locationRestriction?: { circle?: { center?: { latitude: number; longitude: number }; radius?: number } }; textQuery?: string };
   const c = body.locationRestriction?.circle?.center ?? { latitude: ctx.locations[0]?.lat ?? 37.33, longitude: ctx.locations[0]?.lng ?? -121.89 };
   const radius = body.locationRestriction?.circle?.radius ?? 1500;
-  const names = ["Chipotle Mexican Grill", "Taqueria La Bamba", "Tacos El Gordo", "Sweetgreen", "Cava", "El Farolito", "Qdoba", "Pollo Loco", "Tender Greens", "Mendocino Farms", "Taco Bell Cantina", "La Victoria Taqueria"];
+  const names = MOCK_NAMES;
   const seed = Math.round(c.latitude * 1000 + c.longitude * 1000);
   const rnd = (i: number) => { const x = Math.sin(seed + i * 99) * 10000; return x - Math.floor(x); };
   const places = names.slice(0, 8 + (seed % 4)).map((name, i) => {
